@@ -33,3 +33,6 @@ audit/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Temp file from make audit
+.audit-reqs.txt

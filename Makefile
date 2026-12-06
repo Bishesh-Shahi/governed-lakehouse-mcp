@@ -1,0 +1,49 @@
+.DEFAULT_GOAL := help
+.PHONY: help install lint format typecheck test check audit run up smoke down logs clean
+
+UV := uv run --frozen
+
+help: ## List targets
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-10s %s\n", $$1, $$2}'
+
+install: ## Create .venv from uv.lock and install git hooks
+	uv sync --frozen
+	$(UV) pre-commit install
+
+lint: ## Ruff lint and format check
+	$(UV) ruff check .
+	$(UV) ruff format --check .
+
+format: ## Apply ruff fixes and formatting
+	$(UV) ruff check --fix .
+	$(UV) ruff format .
+
+typecheck: ## mypy --strict
+	$(UV) mypy
+
+test: ## pytest with coverage
+	$(UV) pytest --cov=govlake --cov-report=term-missing
+
+check: lint typecheck test ## Everything CI runs
+
+audit: ## Scan locked dependencies for known vulnerabilities
+	uv export --frozen --no-hashes --no-emit-project --format requirements-txt > .audit-reqs.txt
+	$(UV) pip-audit --strict -r .audit-reqs.txt; status=$$?; rm -f .audit-reqs.txt; exit $$status
+
+run: ## Run the MCP server over stdio
+	$(UV) govlake serve
+
+up: ## Build and start the server in Docker on localhost:8000
+	docker compose up --build -d
+
+smoke: ## Real MCP call against the running container
+	docker compose exec -T govlake python -m govlake.smoke
+
+down: ## Stop Docker services
+	docker compose down
+
+logs: ## Follow Docker logs
+	docker compose logs -f
+
+clean: ## Remove caches and build output
+	rm -rf .pytest_cache .mypy_cache .ruff_cache .coverage htmlcov dist build
