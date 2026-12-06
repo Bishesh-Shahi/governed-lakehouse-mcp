@@ -81,4 +81,23 @@ collector.
 
 ---
 
-*Quickstart, architecture and limitations will be added below as the milestones land.*
+## Try it
+
+Status: the thin end-to-end slice works. One metric (`encounter_count`) can be asked about in plain
+English and returns SQL, rows and an audit event id. Roles, masking and cost caps come next.
+
+```sh
+docker compose up --build -d --wait               # seeds synthetic data on first start
+docker compose exec govlake python -m govlake.smoke
+```
+
+```text
+ok: ask -> 12 rows, audit 733d0cc1-...
+    sql: SELECT CAST(date_trunc('month', "start") AS DATE) AS "month", COUNT(*) AS "encounter_count"
+         FROM "encounters" WHERE "start" >= ? AND "start" < ? GROUP BY 1 ORDER BY 1 LIMIT 1000
+ok: forged Host rejected with HTTP 421
+```
+
+Local development: `make install && make check` (needs [uv](https://docs.astral.sh/uv/)).
+
+*Architecture and limitations will be added below as the milestones land.*
