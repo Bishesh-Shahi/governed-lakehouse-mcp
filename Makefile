@@ -7,7 +7,7 @@ help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-10s %s\n", $$1, $$2}'
 
 install: ## Create .venv from uv.lock and install git hooks
-	uv sync --frozen
+	uv sync --frozen --all-extras
 	$(UV) pre-commit install
 
 lint: ## Ruff lint and format check
@@ -27,7 +27,7 @@ test: ## pytest with coverage
 check: lint typecheck test ## Everything CI runs
 
 audit: ## Scan locked dependencies for known vulnerabilities
-	uv export --frozen --no-hashes --no-emit-project --format requirements-txt > .audit-reqs.txt
+	uv export --frozen --no-hashes --no-emit-project --all-extras --format requirements-txt > .audit-reqs.txt
 	$(UV) pip-audit --strict -r .audit-reqs.txt; status=$$?; rm -f .audit-reqs.txt; exit $$status
 
 seed: ## Write synthetic data as Iceberg tables under ./data
