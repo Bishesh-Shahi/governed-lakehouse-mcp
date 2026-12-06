@@ -8,6 +8,8 @@ requires-python = ">=3.13,<3.14"
 dependencies = [
     "duckdb==2.0.1",
     "mcp==2.3.0",
+    "opentelemetry-api==1.46.1",
+    "opentelemetry-sdk==1.46.1",
     "pyiceberg[pyarrow,sql-sqlite]==0.12.0",
     "pyyaml==6.0.4",
     "sqlglot==30.38.0",
@@ -15,6 +17,11 @@ dependencies = [
 
 [project.scripts]
 govlake = "govlake.cli:main"
+
+[project.optional-dependencies]
+otlp = [
+    "opentelemetry-exporter-otlp-proto-http==1.46.1",
+]
 
 [build-system]
 requires = ["hatchling==1.27.0"]

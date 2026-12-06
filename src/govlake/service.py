@@ -19,10 +19,12 @@ from decimal import Decimal
 from typing import Any, Literal
 
 import duckdb
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.trace import Span, Status, StatusCode
 from pydantic import BaseModel
 
-from govlake import lakehouse
-from govlake.audit import AuditLog
+from govlake import lakehouse, telemetry
+from govlake.audit import AuditLog, read_events, verify_chain
 from govlake.compiler import CompiledQuery, compile_plan
 from govlake.config import Principal, Settings
 from govlake.governance import Denial, Plan, authorize
@@ -56,6 +58,17 @@ class QueryResult(BaseModel):
     columns: list[str] = []
     rows: list[list[Cell]] = []
     candidates: list[str] = []
+    audit_event_id: str | None = None
+
+
+class AuditReadResult(BaseModel):
+    outcome: Outcome
+    reason_code: str | None = None
+    message: str | None = None
+    chain_intact: bool | None = None
+    chain_broken_at_line: int | None = None
+    total_events: int = 0
+    events: list[dict[str, Any]] = []
     audit_event_id: str | None = None
 
 
@@ -95,11 +108,14 @@ class GovernedQueryService:
         settings: Settings,
         layer: SemanticLayer | None = None,
         policy: Policy | None = None,
+        tracer_provider: TracerProvider | None = None,
     ) -> None:
         self.settings = settings
         self.layer = layer or load_semantic()
         self.policy = policy or load_policy()
         self.audit = AuditLog(settings.audit_log)
+        self._provider = tracer_provider or telemetry.build_provider(settings)
+        self.tracer = telemetry.tracer(self._provider)
         self._con: duckdb.DuckDBPyConnection | None = None
         self._lock = threading.Lock()
 
@@ -114,6 +130,7 @@ class GovernedQueryService:
         if self._con is not None:
             self._con.close()
             self._con = None
+        self._provider.force_flush()
 
     def _run(self, plan: Plan, query: CompiledQuery, attempt: _Attempt) -> list[list[Cell]]:
         """Static check, cost cap, then execution under a time limit. Raises Rejected."""
@@ -204,18 +221,41 @@ class GovernedQueryService:
         who = principal or self.settings.principal
         started = time.perf_counter()
         attempt = _Attempt()
-        try:
-            result = self._execute(resolved, who, attempt)
-        except Exception:
-            log.exception("%s failed", tool)
-            result = self._describe_attempt(attempt).model_copy(
-                update={
-                    "outcome": "error",
-                    "reason_code": "INTERNAL_ERROR",
-                    "message": "Query failed.",
-                },
-            )
-        return self._audited(result, who, tool, question, attempt, started)
+        with self.tracer.start_as_current_span(f"govlake.{tool}") as span:
+            try:
+                result = self._execute(resolved, who, attempt)
+            except Exception:
+                log.exception("%s failed", tool)
+                result = self._describe_attempt(attempt).model_copy(
+                    update={
+                        "outcome": "error",
+                        "reason_code": "INTERNAL_ERROR",
+                        "message": "Query failed.",
+                    },
+                )
+            query = attempt.query
+            fields = {
+                "question": question,
+                "request": _request_dict(attempt.request),
+                "resolved_target": result.target,
+                "generated_sql": query.sql if query else None,
+                "sql_params": [str(p) for p in query.params] if query else [],
+                "row_filters_applied": result.row_filters,
+                "masked_columns": result.masked_columns,
+                "rows_returned": len(result.rows),
+                "duration_ms": round((time.perf_counter() - started) * 1000, 2),
+                "outcome": result.outcome,
+                "reason_code": result.reason_code,
+                **attempt.extra,
+            }
+            event = self._record(who, tool, fields, span)
+            if event is None:
+                return QueryResult(
+                    outcome="error",
+                    reason_code="AUDIT_UNAVAILABLE",
+                    message="Audit log unavailable.",
+                )
+            return result.model_copy(update={"audit_event_id": event["event_id"]})
 
     def _execute(
         self, resolved: Request | Unresolved, who: Principal, attempt: _Attempt
@@ -303,16 +343,15 @@ class GovernedQueryService:
             columns=list(query.columns) if query else [],
         )
 
-    def _audited(
-        self,
-        result: QueryResult,
-        who: Principal,
-        tool: str,
-        question: str | None,
-        attempt: _Attempt,
-        started: float,
-    ) -> QueryResult:
-        query = attempt.query
+    def _record(
+        self, who: Principal, tool: str, fields: dict[str, Any], span: Span
+    ) -> dict[str, Any] | None:
+        """Write the audit event, then annotate the span. None means: do not answer.
+
+        The span is annotated after the write so it can carry the event id. Tracing problems
+        are swallowed; the audit log is the record of truth.
+        """
+        ctx = span.get_span_context()
         try:
             event = self.audit.record(
                 {
@@ -320,28 +359,96 @@ class GovernedQueryService:
                     "role": who.role,
                     "organization": who.organization,
                     "tool": tool,
-                    "question": question,
-                    "request": _request_dict(attempt.request),
-                    "resolved_target": result.target,
-                    "generated_sql": query.sql if query else None,
-                    "sql_params": [str(p) for p in query.params] if query else [],
-                    "row_filters_applied": result.row_filters,
-                    "masked_columns": result.masked_columns,
-                    "rows_returned": len(result.rows),
-                    "duration_ms": round((time.perf_counter() - started) * 1000, 2),
-                    "outcome": result.outcome,
-                    "reason_code": result.reason_code,
+                    **fields,
                     "policy_version": self.policy.fingerprint,
-                    **attempt.extra,
+                    "trace_id": f"{ctx.trace_id:032x}" if ctx.is_valid else None,
+                    "span_id": f"{ctx.span_id:016x}" if ctx.is_valid else None,
                 }
             )
         except Exception:
-            # Fail closed: an answer that cannot be audited is not returned.
             log.exception("audit write failed")
-            return QueryResult(
-                outcome="error", reason_code="AUDIT_UNAVAILABLE", message="Audit log unavailable."
-            )
-        return result.model_copy(update={"audit_event_id": event["event_id"]})
+            span.set_status(Status(StatusCode.ERROR, "audit unavailable"))
+            return None
+        try:
+            _annotate(span, event)
+        except Exception:
+            log.exception("could not annotate span")
+        return event
+
+    # --- audit log access ---------------------------------------------------------------------
+
+    def read_audit(self, limit: int = 20, principal: Principal | None = None) -> AuditReadResult:
+        """Recent audit events and whether the hash chain is intact.
+
+        Only roles with audit_log may read. Every read, allowed or not, is itself audited.
+        """
+        who = principal or self.settings.principal
+        role = self.policy.role(who.role)
+        limit = max(1, min(limit, 200))
+        with self.tracer.start_as_current_span("govlake.read_audit") as span:
+            if role is None or not role.audit_log:
+                result = AuditReadResult(
+                    outcome="denied",
+                    reason_code="ROLE_FORBIDDEN",
+                    message=f"Role {who.role!r} may not read the audit log.",
+                )
+            else:
+                path = self.settings.audit_log
+                events = read_events(path) if path.exists() else []
+                broken = verify_chain(path) if path.exists() else None
+                result = AuditReadResult(
+                    outcome="allowed",
+                    chain_intact=broken is None,
+                    chain_broken_at_line=broken,
+                    total_events=len(events),
+                    events=events[-limit:],
+                )
+            fields = {
+                "request": {"limit": limit},
+                "rows_returned": len(result.events),
+                "outcome": result.outcome,
+                "reason_code": result.reason_code,
+            }
+            event = self._record(who, "read_audit", fields, span)
+            if event is None:
+                return AuditReadResult(
+                    outcome="error",
+                    reason_code="AUDIT_UNAVAILABLE",
+                    message="Audit log unavailable.",
+                )
+            return result.model_copy(update={"audit_event_id": event["event_id"]})
+
+
+# Audit field -> span attribute, using OpenTelemetry semantic-convention names where they exist.
+_SPAN_ATTRIBUTES = {
+    "user_id": "enduser.id",
+    "role": "govlake.role",
+    "organization": "govlake.organization",
+    "tool": "govlake.tool",
+    "question": "govlake.question",
+    "resolved_target": "govlake.target",
+    "generated_sql": "db.query.text",
+    "rows_returned": "db.response.returned_rows",
+    "suppressed_cells": "govlake.suppressed_cells",
+    "cost_estimate": "govlake.cost_estimate",
+    "outcome": "govlake.outcome",
+    "reason_code": "govlake.reason_code",
+    "policy_version": "govlake.policy_version",
+    "event_id": "govlake.audit_event_id",
+}
+
+
+def _annotate(span: Span, event: dict[str, Any]) -> None:
+    span.set_attribute("db.system.name", "duckdb")
+    for key, attr in _SPAN_ATTRIBUTES.items():
+        value = event.get(key)
+        if value is not None:
+            span.set_attribute(attr, value)
+    masked = [f"{m['column']}:{m['mask']}" for m in event.get("masked_columns") or []]
+    span.set_attribute("govlake.masked_columns", masked)
+    span.set_attribute("govlake.row_filters", list(event.get("row_filters_applied") or []))
+    if event.get("outcome") == "error":
+        span.set_status(Status(StatusCode.ERROR, str(event.get("reason_code"))))
 
 
 def _request_dict(r: Request | None) -> dict[str, Any] | None:

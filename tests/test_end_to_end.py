@@ -61,6 +61,7 @@ def test_tools_are_listed(service: GovernedQueryService) -> None:
         "health",
         "list_metrics",
         "query_metric",
+        "read_audit",
     ]
 
 

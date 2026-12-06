@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from govlake import __version__
 from govlake.config import Settings
-from govlake.service import DefinitionInfo, GovernedQueryService, QueryResult
+from govlake.service import AuditReadResult, DefinitionInfo, GovernedQueryService, QueryResult
 
 INSTRUCTIONS = (
     "Governed access to a synthetic healthcare lakehouse. You cannot send SQL. "
@@ -80,5 +80,14 @@ def build_server(service: GovernedQueryService | None = None) -> MCPServer:
         year: int | None = None,
     ) -> QueryResult:
         return svc.query(name, dimensions, columns, grain, year)
+
+    @server.tool(
+        description=(
+            "Auditor role only: the most recent audit events (newest last) and whether the "
+            "audit log's hash chain is intact. Reading the log is itself audited."
+        )
+    )
+    def read_audit(limit: int = 20) -> AuditReadResult:
+        return svc.read_audit(limit)
 
     return server
