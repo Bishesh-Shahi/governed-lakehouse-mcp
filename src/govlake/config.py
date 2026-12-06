@@ -34,6 +34,8 @@ class Settings:
     principal: Principal
     # Key for patient tokens. Never logged, never put in SQL. repr=False keeps it out of reprs.
     pseudonym_key: bytes = field(default_factory=lambda: secrets.token_bytes(32), repr=False)
+    max_scan_rows: int = 10_000_000  # cost cap: estimated rows a query may touch
+    query_timeout_s: float = 5.0
 
     @property
     def warehouse(self) -> Path:
@@ -57,4 +59,6 @@ class Settings:
                 organization=os.environ.get("GOVLAKE_ORG") or None,
             ),
             pseudonym_key=_pseudonym_key(),
+            max_scan_rows=int(os.environ.get("GOVLAKE_MAX_SCAN_ROWS", "10000000")),
+            query_timeout_s=float(os.environ.get("GOVLAKE_QUERY_TIMEOUT_S", "5")),
         )

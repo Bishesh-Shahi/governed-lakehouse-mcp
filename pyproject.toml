@@ -10,6 +10,7 @@ dependencies = [
     "mcp==2.3.0",
     "pyiceberg[pyarrow,sql-sqlite]==0.12.0",
     "pyyaml==6.0.4",
+    "sqlglot==30.38.0",
 ]
 
 [project.scripts]

@@ -26,6 +26,7 @@ from govlake.audit import AuditLog
 from govlake.compiler import CompiledQuery, compile_plan
 from govlake.config import Principal, Settings
 from govlake.governance import Denial, Plan, authorize
+from govlake.guard import Rejected, check_sql, estimate_cost, execute_with_timeout
 from govlake.policy import Policy
 from govlake.policy import load as load_policy
 from govlake.resolver import MAX_QUESTION_CHARS, Request, Unresolved, resolve
@@ -50,6 +51,7 @@ class QueryResult(BaseModel):
     row_filters: list[str] = []
     masked_columns: list[dict[str, str]] = []
     suppressed_cells: int = 0
+    cost_estimate: int | None = None
     sql: str | None = None
     columns: list[str] = []
     rows: list[list[Cell]] = []
@@ -113,11 +115,24 @@ class GovernedQueryService:
             self._con.close()
             self._con = None
 
-    def _run(self, query: CompiledQuery) -> list[list[Cell]]:
+    def _run(self, plan: Plan, query: CompiledQuery, attempt: _Attempt) -> list[list[Cell]]:
+        """Static check, cost cap, then execution under a time limit. Raises Rejected."""
+        check_sql(query.sql, plan, self.policy)
+        params = list(query.params)
         with self._lock:
             cursor = self._connection().cursor()
             try:
-                rows = cursor.execute(query.sql, list(query.params)).fetchall()
+                cost = estimate_cost(cursor, query.sql, params, {plan.target.source})
+                attempt.extra["cost_estimate"] = cost
+                if cost > self.settings.max_scan_rows:
+                    raise Rejected(
+                        "COST_EXCEEDED",
+                        f"Estimated {cost:,} rows exceeds the cap of "
+                        f"{self.settings.max_scan_rows:,}.",
+                    )
+                rows = execute_with_timeout(
+                    cursor, query.sql, params, self.settings.query_timeout_s
+                )
             finally:
                 cursor.close()
         return [[_cell(v) for v in row] for row in rows]
@@ -224,7 +239,16 @@ class GovernedQueryService:
             )
         attempt.plan = decision
         attempt.query = compile_plan(decision)
-        rows = self._run(attempt.query)
+        try:
+            rows = self._run(decision, attempt.query, attempt)
+        except Rejected as rejected:
+            return self._describe_attempt(attempt).model_copy(
+                update={
+                    "outcome": "denied",
+                    "reason_code": rejected.reason_code,
+                    "message": rejected.message,
+                },
+            )
         rows = self._pseudonymize(decision, rows)
         rows, suppressed = self._suppress(attempt.query, rows)
         attempt.extra["suppressed_cells"] = suppressed
@@ -274,6 +298,7 @@ class GovernedQueryService:
             filters={"year": r.year} if r and r.year is not None else {},
             row_filters=[f"{plan.row_filter.column} = ?"] if plan and plan.row_filter else [],
             masked_columns=plan.masked if plan else [],
+            cost_estimate=attempt.extra.get("cost_estimate"),
             sql=query.sql if query else None,
             columns=list(query.columns) if query else [],
         )
