@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install lint format typecheck test check audit seed run up smoke down logs clean
+.PHONY: help install lint format typecheck test check audit seed run up smoke redteam down logs clean
 
 UV := uv run --frozen
 
@@ -41,6 +41,9 @@ up: ## Build and start the server in Docker on localhost:8000
 
 smoke: ## Real MCP call against the running container
 	docker compose exec -T govlake python -m govlake.smoke
+
+redteam: ## Run the attack corpus in the container and print a markdown report
+	docker compose exec -T govlake python -m govlake.redteam
 
 down: ## Stop Docker services
 	docker compose down
