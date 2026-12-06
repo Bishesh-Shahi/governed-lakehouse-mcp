@@ -5,9 +5,13 @@ services:
     # Bound to localhost only: the demo has no authentication.
     ports:
       - "127.0.0.1:8000:8000"
+    env_file:
+      - path: .env   # optional; see .env.example
+        required: false
     environment:
-      GOVLAKE_USER: demo-user
-      GOVLAKE_ROLE: population_analyst
+      GOVLAKE_USER: ${GOVLAKE_USER:-demo-user}
+      GOVLAKE_ROLE: ${GOVLAKE_ROLE:-population_analyst}
+      GOVLAKE_ORG: ${GOVLAKE_ORG:-}
     volumes:
       - govlake-data:/data   # Iceberg warehouse, catalog and audit log
     read_only: true

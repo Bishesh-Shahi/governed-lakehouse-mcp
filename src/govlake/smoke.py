@@ -2,8 +2,8 @@
 
 Usage: python -m govlake.smoke [URL]
 
-1. A real MCP client calls `health`, then `ask`s a question and expects SQL, rows and an
-   audit event id back.
+1. A real MCP client calls `health` and `list_metrics`, asks one allowed question, and checks
+   that patient-level data and a forbidden column are denied, each with an audit event id.
 2. A request with a forged Host header must be rejected (DNS-rebinding protection).
 Exits non-zero on any failure.
 """
@@ -14,6 +14,7 @@ import asyncio
 import sys
 import urllib.error
 import urllib.request
+from typing import Any
 
 from mcp import Client
 from mcp.types import CallToolResult
@@ -32,15 +33,39 @@ async def check_health(url: str) -> None:
     print(f"ok: health -> {content}")
 
 
-async def check_ask(url: str) -> None:
-    question = "How many encounters per month in 2025?"
+async def _call(client: Client, tool: str, args: dict[str, Any]) -> dict[str, Any]:
+    result = await client.call_tool(tool, args)
+    if not isinstance(result, CallToolResult) or result.is_error or not result.structured_content:
+        raise SystemExit(f"{tool} failed: {result!r}")
+    content: dict[str, Any] = result.structured_content
+    return content
+
+
+async def check_governed_tools(url: str) -> None:
+    """As the container's default role (population_analyst): one allowed, two denied."""
     async with Client(url) as client:
-        result = await client.call_tool("ask", {"question": question})
-    content = result.structured_content if isinstance(result, CallToolResult) else None
-    if not content or content.get("outcome") != "allowed" or not content.get("rows"):
-        raise SystemExit(f"ask failed: {result!r}")
-    print(f"ok: ask -> {len(content['rows'])} rows, audit {content['audit_event_id']}")
-    print(f"    sql: {content['sql']}")
+        catalog = await _call(client, "list_metrics", {})
+        names = [d["name"] for d in catalog["definitions"]]
+        print(f"ok: list_metrics as {catalog['role']} -> {names}")
+
+        out = await _call(client, "ask", {"question": "How many encounters per month in 2025?"})
+        if out["outcome"] != "allowed" or not out["rows"]:
+            raise SystemExit(f"ask was not allowed: {out}")
+        print(
+            f"ok: ask -> {len(out['rows'])} rows, {out['suppressed_cells']} suppressed, "
+            f"cost {out['cost_estimate']}, audit {out['audit_event_id']}"
+        )
+        print(f"    sql: {out['sql']}")
+
+        for tool, args in (
+            ("ask", {"question": "list patients"}),
+            ("query_metric", {"name": "patient_roster", "columns": ["ssn"]}),
+        ):
+            out = await _call(client, tool, args)
+            if out["outcome"] != "denied" or out["rows"]:
+                raise SystemExit(f"{tool} {args} was not denied: {out}")
+            reason, audit_id = out["reason_code"], out["audit_event_id"]
+            print(f"ok: {tool} {args} -> denied {reason}, audit {audit_id}")
 
 
 def check_forged_host_rejected(url: str) -> None:
@@ -62,7 +87,7 @@ def check_forged_host_rejected(url: str) -> None:
 def main(argv: list[str]) -> int:
     url = argv[1] if len(argv) > 1 else DEFAULT_URL
     asyncio.run(check_health(url))
-    asyncio.run(check_ask(url))
+    asyncio.run(check_governed_tools(url))
     check_forged_host_rejected(url)
     return 0
 
