@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
 import duckdb
 import pyarrow as pa
@@ -39,11 +39,22 @@ def write_tables(settings: Settings, tables: dict[str, pa.Table]) -> None:
             cat.create_table(ident, schema=data.schema).append(data)
 
 
-def is_seeded(settings: Settings, tables: Iterable[str]) -> bool:
+def is_seeded(settings: Settings, tables: Mapping[str, pa.Table]) -> bool:
+    """True if every table exists with the same column names as `tables`.
+
+    Comparing columns (not just existence) means data seeded by an older version is rebuilt.
+    """
     if not settings.catalog_db.exists():
         return False
     with catalog(settings) as cat:
-        return all(cat.table_exists(f"{NAMESPACE}.{t}") for t in tables)
+        for name, data in tables.items():
+            ident = f"{NAMESPACE}.{name}"
+            if not cat.table_exists(ident):
+                return False
+            stored = [f.name for f in cat.load_table(ident).schema().fields]
+            if stored != list(data.schema.names):
+                return False
+    return True
 
 
 def read_table(settings: Settings, name: str) -> pa.Table:

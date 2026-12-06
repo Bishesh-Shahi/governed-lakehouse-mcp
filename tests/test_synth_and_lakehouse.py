@@ -19,7 +19,7 @@ def test_synthetic_ssns_use_never_issued_area_number() -> None:
 
 
 def test_tables_round_trip_through_iceberg(settings: Settings) -> None:
-    assert lakehouse.is_seeded(settings, ["patients", "encounters"])
+    assert lakehouse.is_seeded(settings, synth.generate(5, seed=1))
     encounters = lakehouse.read_table(settings, "encounters")
     assert encounters.num_rows > 0
     assert encounters.schema.names == synth.ENCOUNTERS_SCHEMA.names
@@ -45,3 +45,12 @@ def test_connection_is_locked_down(settings: Settings) -> None:
 def test_connect_rejects_unsafe_table_names(settings: Settings) -> None:
     with pytest.raises(ValueError, match="invalid table names"):
         lakehouse.connect(settings, ['encounters"; DROP TABLE x; --'])
+
+
+def test_outdated_seed_is_detected(settings: Settings) -> None:
+    current = synth.generate(5, seed=1)
+    older = {**current, "patients": current["patients"].drop_columns(["organization"])}
+    lakehouse.write_tables(settings, older)
+    assert not lakehouse.is_seeded(settings, current)
+    lakehouse.write_tables(settings, current)
+    assert lakehouse.is_seeded(settings, current)
