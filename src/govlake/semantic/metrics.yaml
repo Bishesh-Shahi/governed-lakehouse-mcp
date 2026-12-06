@@ -1,0 +1,20 @@
+# The semantic layer. Agents can only ask for what is defined here.
+# Identifiers are validated on load; filter values are always bound as SQL parameters.
+version: 1
+metrics:
+  - name: encounter_count
+    description: Number of patient encounters of any class (wellness, ambulatory, emergency, ...).
+    source: encounters
+    measure:
+      agg: count
+    time:
+      column: start
+      grains: [month, year]
+    dimensions:
+      - name: encounter_class
+        column: encounterclass
+        synonyms: [encounter class, visit type, care setting, setting, class]
+      - name: payer
+        column: payer
+        synonyms: [payer, insurer, insurance, plan]
+    synonyms: [encounters, encounter count, visits, visit count, number of encounters]

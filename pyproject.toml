@@ -6,7 +6,10 @@ readme = "README.md"
 license = "MIT"
 requires-python = ">=3.13,<3.14"
 dependencies = [
+    "duckdb==2.0.1",
     "mcp==2.3.0",
+    "pyiceberg[pyarrow,sql-sqlite]==0.12.0",
+    "pyyaml==6.0.4",
 ]
 
 [project.scripts]
@@ -37,13 +40,25 @@ select = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"]  # assert is the point of tests
+"tests/**" = ["S101", "S608"]  # asserts; expected-SQL strings
 
 [tool.mypy]
 python_version = "3.13"
 strict = true
 mypy_path = "src"
 packages = ["govlake", "tests"]
+
+[[tool.mypy.overrides]]
+module = ["pyarrow", "pyarrow.*"]  # ships without type information
+ignore_missing_imports = true
+
+[tool.coverage.run]
+source = ["govlake"]
+omit = ["*/govlake/smoke.py"]  # runs against the live container in CI, not under pytest
+
+[tool.coverage.report]
+fail_under = 85
+show_missing = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -57,4 +72,5 @@ dev = [
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
     "ruff==0.17.6",
+    "types-pyyaml==6.0.12.20261122",
 ]
