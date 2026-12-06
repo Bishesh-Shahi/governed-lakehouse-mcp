@@ -5,6 +5,11 @@ services:
     # Bound to localhost only: the demo has no authentication.
     ports:
       - "127.0.0.1:8000:8000"
+    environment:
+      GOVLAKE_USER: demo-user
+      GOVLAKE_ROLE: population_analyst
+    volumes:
+      - govlake-data:/data   # Iceberg warehouse, catalog and audit log
     read_only: true
     tmpfs:
       - /tmp
@@ -13,3 +18,6 @@ services:
     cap_drop:
       - ALL
     restart: unless-stopped
+
+volumes:
+  govlake-data:

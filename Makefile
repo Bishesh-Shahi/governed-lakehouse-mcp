@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install lint format typecheck test check audit run up smoke down logs clean
+.PHONY: help install lint format typecheck test check audit seed run up smoke down logs clean
 
 UV := uv run --frozen
 
@@ -22,7 +22,7 @@ typecheck: ## mypy --strict
 	$(UV) mypy
 
 test: ## pytest with coverage
-	$(UV) pytest --cov=govlake --cov-report=term-missing
+	$(UV) pytest --cov=govlake
 
 check: lint typecheck test ## Everything CI runs
 
@@ -30,7 +30,10 @@ audit: ## Scan locked dependencies for known vulnerabilities
 	uv export --frozen --no-hashes --no-emit-project --format requirements-txt > .audit-reqs.txt
 	$(UV) pip-audit --strict -r .audit-reqs.txt; status=$$?; rm -f .audit-reqs.txt; exit $$status
 
-run: ## Run the MCP server over stdio
+seed: ## Write synthetic data as Iceberg tables under ./data
+	$(UV) govlake seed --if-missing
+
+run: seed ## Seed (if needed) and run the MCP server over stdio
 	$(UV) govlake serve
 
 up: ## Build and start the server in Docker on localhost:8000

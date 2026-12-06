@@ -13,12 +13,14 @@ COPY src ./src
 RUN uv sync --frozen --no-dev
 
 FROM python:3.13.18-slim-trixie AS runtime
-RUN useradd --create-home --uid 10001 govlake
+RUN useradd --create-home --uid 10001 govlake  && mkdir /data && chown govlake:govlake /data
 WORKDIR /app
 COPY --from=build --chown=govlake:govlake /app /app
-ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1
+ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 GOVLAKE_HOME=/data
 USER govlake
 EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=3s --retries=5 \
   CMD ["python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), 2)"]
-CMD ["govlake", "serve", "--transport", "http", "--host", "0.0.0.0", "--port", "8000"]
+VOLUME ["/data"]
+# Seed synthetic data on first start only, then serve.
+CMD ["sh", "-c", "govlake seed --if-missing && exec govlake serve --transport http --host 0.0.0.0 --port 8000"]
