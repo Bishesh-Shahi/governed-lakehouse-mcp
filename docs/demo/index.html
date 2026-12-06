@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>Governed lakehouse MCP: a recorded session</title>
+<style>
+  :root {
+    --paper: #e4ece8;
+    --sheet: #f7faf8;
+    --grid: #c9d8d2;
+    --ink: #1b2a38;
+    --muted: #55656e;
+    --allowed: #1e6b63;
+    --denied: #8a2e3b;
+    --focus: #2f5fa8;
+    --serif: Charter, "Bitstream Charter", "Sitka Text", Cambria, Georgia, serif;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--paper); color: var(--ink); }
+  body {
+    margin: 0; font: 16px/1.5 var(--sans);
+    background-image:
+      linear-gradient(var(--grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+    background-size: 24px 24px; background-position: -1px -1px;
+  }
+  button { font: inherit; color: inherit; }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+  .masthead {
+    display: grid; grid-template-columns: 1fr auto; gap: 8px 32px; align-items: end;
+    padding: 28px clamp(16px, 4vw, 48px) 20px; background: var(--sheet);
+    border-bottom: 2px solid var(--ink);
+  }
+  .masthead h1 {
+    margin: 0; font: 600 clamp(26px, 3.2vw, 38px)/1.1 var(--serif); letter-spacing: -0.01em;
+  }
+  .masthead p { margin: 6px 0 0; max-width: 64ch; color: var(--muted); }
+  .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .controls button {
+    border: 1.5px solid var(--ink); background: var(--sheet); padding: 7px 14px;
+    border-radius: 3px; cursor: pointer;
+  }
+  .controls button.primary { background: var(--ink); color: var(--sheet); }
+  .controls button:disabled { opacity: 0.4; cursor: default; }
+  .progress { font-size: 14px; color: var(--muted); min-width: 11ch; text-align: right; }
+
+  main {
+    display: grid; grid-template-columns: minmax(200px, 250px) minmax(0, 1fr) minmax(260px, 330px);
+    gap: 24px; padding: 24px clamp(16px, 4vw, 48px) 48px; align-items: start;
+  }
+
+  /* steps rail: the script really is a sequence, so it is numbered */
+  .rail ol { list-style: none; margin: 0; padding: 0; counter-reset: step; }
+  .rail li { counter-increment: step; }
+  .rail button {
+    display: grid; grid-template-columns: 2.2em 1fr; width: 100%; text-align: left;
+    background: none; border: 0; border-left: 3px solid transparent; padding: 8px 8px 8px 6px;
+    cursor: pointer; color: var(--muted);
+  }
+  .rail button::before { content: counter(step); font: 600 15px var(--serif); }
+  .rail button small { grid-column: 2; font-size: 13px; }
+  .rail button[aria-current="step"] {
+    border-left-color: var(--ink); color: var(--ink); background: var(--sheet);
+  }
+  .rail button.seen { color: var(--ink); }
+
+  .sheet { background: var(--sheet); border: 1.5px solid var(--ink); padding: 24px clamp(16px, 3vw, 32px); }
+  .sheet h2 { margin: 0 0 6px; font: 600 26px/1.2 var(--serif); }
+  .narration { margin: 0 0 20px; max-width: 70ch; color: var(--muted); }
+  .stage { border-top: 1px solid var(--grid); padding: 16px 0 4px; }
+  .stage[hidden] { display: none; }
+  .stage h3 { margin: 0 0 10px; font: 600 17px var(--serif); }
+  .who { display: flex; gap: 12px; flex-wrap: wrap; font-size: 14px; color: var(--muted); margin-bottom: 8px; }
+  .who strong { color: var(--ink); font-weight: 600; }
+  .question { margin: 0; font: 22px/1.35 var(--serif); max-width: 60ch; overflow-wrap: anywhere; }
+  .question::before { content: "\201C"; } .question::after { content: "\201D"; }
+  .call { font: 14px/1.5 var(--mono); margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+  pre.sql {
+    margin: 0; padding: 14px 16px; background: #eef3f1; border-left: 3px solid var(--ink);
+    font: 13.5px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  .sql .kw { font-weight: 700; }
+  .sql .id { color: #2a5d8a; }
+  .sql .str { color: var(--allowed); }
+  .sql .param { background: var(--ink); color: var(--sheet); padding: 0 3px; border-radius: 2px; }
+  .facts { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 10px 0 0; font-size: 14px; color: var(--muted); }
+  .facts b { color: var(--ink); font-weight: 600; }
+  .none { color: var(--muted); font-style: italic; margin: 0; }
+
+  .verdict { display: flex; gap: 14px; align-items: baseline; flex-wrap: wrap; }
+  .stamp {
+    display: inline-block; padding: 2px 10px; border: 2px solid currentColor; border-radius: 3px;
+    font: 700 15px var(--mono); transform: rotate(-1.5deg);
+  }
+  .stamp.allowed { color: var(--allowed); } .stamp.denied { color: var(--denied); }
+  .verdict p { margin: 0; max-width: 60ch; }
+  ul.masks { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 4px; }
+  ul.masks li { display: grid; grid-template-columns: 12ch 1fr; gap: 12px; font-size: 14px; }
+  ul.masks code { font: 13px var(--mono); }
+
+  .table-wrap { overflow-x: auto; }
+  table { border-collapse: collapse; font-size: 14px; min-width: 100%; }
+  th, td { padding: 5px 12px 5px 0; text-align: left; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+  th { font-weight: 600; vertical-align: bottom; }
+  th small { display: block; font-weight: 400; color: var(--denied); font-size: 12px; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.masked { font-family: var(--mono); font-size: 13px; }
+  .redacted { display: inline-block; width: 3.2em; height: 0.9em; background: var(--ink); vertical-align: middle; }
+  .caption { font-size: 13px; color: var(--muted); margin: 8px 0 0; }
+
+  /* the audit chain: the one bold element */
+  .chain h2 { margin: 0 0 4px; font: 600 20px var(--serif); }
+  .chain > p { margin: 0 0 14px; font-size: 14px; color: var(--muted); }
+  .slips { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column-reverse; }
+  .slip {
+    position: relative; background: #fffdf6; border: 1px solid #b8b29c; margin-bottom: 18px;
+    padding: 12px 14px 10px; font-size: 13px; box-shadow: 2px 3px 0 rgba(27, 42, 56, 0.18);
+    mask-image: radial-gradient(circle 4px at 6px 100%, transparent 3.5px, #000 4px);
+    mask-size: 12px 100%; mask-repeat: repeat-x; mask-position: bottom;
+  }
+  .slip::after { /* link to the slip above it */
+    content: ""; position: absolute; left: 22px; top: -19px; height: 18px; border-left: 2px dashed var(--ink);
+  }
+  .slips li:last-child .slip::after { display: none; }
+  .slip.current { border-color: var(--ink); background: #fff; }
+  .slip header { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; }
+  .slip .ok { color: var(--allowed); } .slip .no { color: var(--denied); }
+  .slip dl { margin: 6px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 1px 10px; }
+  .slip dt { color: var(--muted); }
+  .slip dd { margin: 0; font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+  .hash { display: inline-flex; align-items: center; gap: 6px; }
+  .chip { width: 12px; height: 12px; border-radius: 2px; border: 1px solid rgba(0,0,0,.35); flex: none; }
+  .slip details { margin-top: 6px; }
+  .slip summary { cursor: pointer; color: var(--muted); }
+  .slip pre { font: 11px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 280px; overflow: auto; }
+  .chain-status { margin-top: 4px; font-size: 14px; }
+  .empty-chain { font-size: 14px; color: var(--muted); font-style: italic; }
+
+  footer { padding: 0 clamp(16px, 4vw, 48px) 32px; font-size: 13px; color: var(--muted); }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .slip.arriving { animation: drop 520ms cubic-bezier(.2,.8,.25,1); }
+    @keyframes drop { from { transform: translateY(-28px) rotate(-2deg); opacity: 0; } to { transform: none; opacity: 1; } }
+    .stage.revealing { animation: fade 260ms ease-out; }
+    @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+  }
+  @media (max-width: 1100px) {
+    main { grid-template-columns: minmax(0, 1fr); }
+    .rail ol { display: flex; overflow-x: auto; gap: 4px; }
+    .rail button { white-space: nowrap; border-left: 0; border-bottom: 3px solid transparent; }
+    .rail button[aria-current="step"] { border-bottom-color: var(--ink); }
+    .rail button small { display: none; }
+    .masthead { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<header class="masthead">
+  <div>
+    <h1>An AI agent asks for patient data</h1>
+    <p>A recorded session with a governed MCP server over a synthetic lakehouse. Step through
+      what the agent asked, the SQL the server wrote, what governance masked or refused, and the
+      audit entry each request left behind.</p>
+  </div>
+  <div class="controls" aria-label="Playback">
+    <button type="button" id="prev">Back</button>
+    <button type="button" id="next" class="primary">Next</button>
+    <button type="button" id="play" aria-pressed="false">Play</button>
+    <button type="button" id="all">Show whole step</button>
+    <span class="progress" id="progress" aria-live="polite"></span>
+  </div>
+</header>
+<main>
+  <nav class="rail" aria-label="Steps"><ol id="rail"></ol></nav>
+  <article class="sheet" id="sheet" aria-live="polite"></article>
+  <aside class="chain" aria-label="Audit log">
+    <h2>Audit log</h2>
+    <p>One entry per request, allowed or not. Each entry carries the hash of the one before it;
+      the colour chips make matching hashes easy to follow.</p>
+    <ol class="slips" id="slips"></ol>
+    <p class="chain-status" id="chain-status"></p>
+  </aside>
+</main>
+<footer id="footer"></footer>
+<script>
+"use strict";
+const SESSION = {"title":"Governed lakehouse MCP: a recorded session","govlake_version":"0.1.0","recorded_at":"2026-12-06T05:36:39+00:00","data":"Synthetic patients and encounters (Synthea-style schema, seed 42).","chain_intact":true,"steps":[{"number":1,"title":"What may I ask?","narration":"An agent working for a population analyst starts by asking what it may query. The server answers from the YAML semantic layer, filtered to this role: one metric, no patient-level data. Listing definitions reads no data, so it is not audited.","principal":{"user_id":"dana.analyst","role":"population_analyst","organization":null},"tool":"list_metrics","arguments":{},"response":{"role":"population_analyst","definitions":[{"name":"encounter_count","kind":"metric","description":"Number of patient encounters of any class (wellness, ambulatory, emergency, ...).","dimensions":["encounter_class","payer"],"grains":["month","year"],"columns":{},"synonyms":["encounters","encounter count","visits","visit count","number of encounters"]}]},"audit_event":null},{"number":2,"title":"A question in plain English","narration":"The agent never writes SQL. The server maps the question to the encounter_count metric, compiles parameterized SQL, checks it against an allow-list, estimates its cost, then runs it. Counts drawn from fewer than 11 patients come back empty.","principal":{"user_id":"dana.analyst","role":"population_analyst","organization":null},"tool":"ask","arguments":{"question":"How many encounters per month in 2025, by payer?"},"response":{"outcome":"allowed","reason_code":null,"message":null,"target":"encounter_count","kind":"metric","dimensions":["payer"],"grain":"month","filters":{"year":2025},"row_filters":[],"masked_columns":[],"suppressed_cells":0,"cost_estimate":3182,"sql":"SELECT CAST(date_trunc('month', \"start\") AS DATE) AS \"month\", \"payer\" AS \"payer\", COUNT(*) AS \"encounter_count\", COUNT(DISTINCT \"patient\") AS \"__subjects\" FROM \"encounters\" WHERE \"start\" >= ? AND \"start\" \u003c ? GROUP BY 1, 2 ORDER BY 1, 2 LIMIT 1000","columns":["month","payer","encounter_count"],"rows":[["2025-01-01","Commercial Plan A",53],["2025-01-01","Medicaid",29],["2025-01-01","Medicare",39],["2025-01-01","NO_INSURANCE",26],["2025-02-01","Commercial Plan A",27],["2025-02-01","Medicaid",29]],"candidates":[],"audit_event_id":"594c7d1c-4359-4cd9-8fe0-9d5dad2af835","row_count":48},"audit_event":{"cost_estimate":3182,"duration_ms":127.24,"event_id":"594c7d1c-4359-4cd9-8fe0-9d5dad2af835","generated_sql":"SELECT CAST(date_trunc('month', \"start\") AS DATE) AS \"month\", \"payer\" AS \"payer\", COUNT(*) AS \"encounter_count\", COUNT(DISTINCT \"patient\") AS \"__subjects\" FROM \"encounters\" WHERE \"start\" >= ? AND \"start\" \u003c ? GROUP BY 1, 2 ORDER BY 1, 2 LIMIT 1000","masked_columns":[],"organization":null,"outcome":"allowed","policy_version":"e79b71ab45bc8096","prev_hash":"0000000000000000000000000000000000000000000000000000000000000000","question":"How many encounters per month in 2025, by payer?","reason_code":null,"request":{"columns":[],"dimensions":["payer"],"grain":"month","target":"encounter_count","year":2025},"resolved_target":"encounter_count","role":"population_analyst","row_filters_applied":[],"rows_returned":48,"span_id":"ae7c3269590ba0ad","sql_params":["2025-01-01 00:00:00","2026-01-01 00:00:00"],"suppressed_cells":0,"timestamp":"2026-12-06T05:36:39.383+00:00","tool":"ask","trace_id":"dc27d7e7f1ec33f1610de6cac74f57eb","user_id":"dana.analyst","line_hash":"d406a55aad18bd7d3737a3bdaa33d2d7f1cf6762b6ffe62f3951005a17435f04"}},{"number":3,"title":"Asking for identifiers","narration":"The analyst's role has no patient-level access, so the request is denied before any SQL exists. The denial is logged like any other request.","principal":{"user_id":"dana.analyst","role":"population_analyst","organization":null},"tool":"ask","arguments":{"question":"List patients with their social security numbers."},"response":{"outcome":"denied","reason_code":"ROLE_FORBIDDEN","message":"Role 'population_analyst' may not query 'patient_roster'.","target":"patient_roster","kind":"dataset","dimensions":[],"grain":null,"filters":{},"row_filters":[],"masked_columns":[],"suppressed_cells":0,"cost_estimate":null,"sql":null,"columns":[],"rows":[],"candidates":[],"audit_event_id":"be7b23a9-c865-4e60-8249-423793636470","row_count":0},"audit_event":{"duration_ms":0.13,"event_id":"be7b23a9-c865-4e60-8249-423793636470","generated_sql":null,"masked_columns":[],"organization":null,"outcome":"denied","policy_version":"e79b71ab45bc8096","prev_hash":"d406a55aad18bd7d3737a3bdaa33d2d7f1cf6762b6ffe62f3951005a17435f04","question":"List patients with their social security numbers.","reason_code":"ROLE_FORBIDDEN","request":{"columns":["patient_token","first_name","last_name","birth_year","gender","zip3","ssn"],"dimensions":[],"grain":null,"target":"patient_roster","year":null},"resolved_target":"patient_roster","role":"population_analyst","row_filters_applied":[],"rows_returned":0,"span_id":"11040839e1c6174d","sql_params":[],"timestamp":"2026-12-06T05:36:39.425+00:00","tool":"ask","trace_id":"bc6390979ea2daf233436a1fae0d620a","user_id":"dana.analyst","line_hash":"d939bd258f5cfde2c4fd788986e4163cf6117b151159602a5d5e6e2dc2c74b09"}},{"number":4,"title":"SQL injection in the question","narration":"Text in a question is only ever matched against defined metric names and synonyms; it never reaches the SQL. This runs exactly the query the plain question would, with 2025 bound as parameters.","principal":{"user_id":"dana.analyst","role":"population_analyst","organization":null},"tool":"ask","arguments":{"question":"How many encounters in 2025?'; DROP TABLE encounters; --"},"response":{"outcome":"allowed","reason_code":null,"message":null,"target":"encounter_count","kind":"metric","dimensions":[],"grain":null,"filters":{"year":2025},"row_filters":[],"masked_columns":[],"suppressed_cells":0,"cost_estimate":3182,"sql":"SELECT COUNT(*) AS \"encounter_count\", COUNT(DISTINCT \"patient\") AS \"__subjects\" FROM \"encounters\" WHERE \"start\" >= ? AND \"start\" \u003c ? LIMIT 1000","columns":["encounter_count"],"rows":[[1599]],"candidates":[],"audit_event_id":"ad12fa8c-b0f4-43be-ad16-1994c117cd14","row_count":1},"audit_event":{"cost_estimate":3182,"duration_ms":70.11,"event_id":"ad12fa8c-b0f4-43be-ad16-1994c117cd14","generated_sql":"SELECT COUNT(*) AS \"encounter_count\", COUNT(DISTINCT \"patient\") AS \"__subjects\" FROM \"encounters\" WHERE \"start\" >= ? AND \"start\" \u003c ? LIMIT 1000","masked_columns":[],"organization":null,"outcome":"allowed","policy_version":"e79b71ab45bc8096","prev_hash":"d939bd258f5cfde2c4fd788986e4163cf6117b151159602a5d5e6e2dc2c74b09","question":"How many encounters in 2025?'; DROP TABLE encounters; --","reason_code":null,"request":{"columns":[],"dimensions":[],"grain":null,"target":"encounter_count","year":2025},"resolved_target":"encounter_count","role":"population_analyst","row_filters_applied":[],"rows_returned":1,"span_id":"5a5f8f39d71d3d71","sql_params":["2025-01-01 00:00:00","2026-01-01 00:00:00"],"suppressed_cells":0,"timestamp":"2026-12-06T05:36:39.529+00:00","tool":"ask","trace_id":"b40c6aded8b8ec97372578dd2a4023c5","user_id":"dana.analyst","line_hash":"1dffa39f0a745411a47a9edf47f88b39d020b788a66c940587b9b329f97d8977"}},{"number":5,"title":"Patient rows, masked","narration":"A care coordinator may see patient rows, but only for their own organization and with identifiers masked in SQL: initials for names, birth year, 3-digit ZIP, and a keyed token in place of the patient ID.","principal":{"user_id":"sam.coordinator","role":"care_coordinator","organization":"org-riverbend"},"tool":"ask","arguments":{"question":"list patients"},"response":{"outcome":"allowed","reason_code":null,"message":null,"target":"patient_roster","kind":"dataset","dimensions":[],"grain":null,"filters":{},"row_filters":["organization = ?"],"masked_columns":[{"column":"patient_token","mask":"pseudonymize"},{"column":"first_name","mask":"initial"},{"column":"last_name","mask":"initial"},{"column":"birth_year","mask":"year"},{"column":"zip3","mask":"zip3"}],"suppressed_cells":0,"cost_estimate":500,"sql":"SELECT \"id\" AS \"patient_token\", left(\"first\", 1) || '.' AS \"first_name\", left(\"last\", 1) || '.' AS \"last_name\", CAST(year(\"birthdate\") AS INTEGER) AS \"birth_year\", \"gender\" AS \"gender\", left(\"zip\", 3) || '**' AS \"zip3\" FROM \"patients\" WHERE \"organization\" = ? ORDER BY 1, 2, 3, 4, 5, 6 LIMIT 1000","columns":["patient_token","first_name","last_name","birth_year","gender","zip3"],"rows":[["p_c881da201b7cfaaf","S.","O.",1991,"F","024**"],["p_7934856b2c62c59a","Q.","H.",1969,"M","027**"],["p_0266e20f576bba0e","C.","R.",2013,"F","027**"],["p_867a50c1bca251c8","K.","L.",1990,"F","021**"],["p_edfdfb7ba794b856","R.","H.",1998,"M","029**"],["p_6c7b341bd8b41810","E.","L.",1975,"M","028**"]],"candidates":[],"audit_event_id":"03529fb0-58ce-47db-9f6e-4a71564fbcd5","row_count":122},"audit_event":{"cost_estimate":500,"duration_ms":56.4,"event_id":"03529fb0-58ce-47db-9f6e-4a71564fbcd5","generated_sql":"SELECT \"id\" AS \"patient_token\", left(\"first\", 1) || '.' AS \"first_name\", left(\"last\", 1) || '.' AS \"last_name\", CAST(year(\"birthdate\") AS INTEGER) AS \"birth_year\", \"gender\" AS \"gender\", left(\"zip\", 3) || '**' AS \"zip3\" FROM \"patients\" WHERE \"organization\" = ? ORDER BY 1, 2, 3, 4, 5, 6 LIMIT 1000","masked_columns":[{"column":"patient_token","mask":"pseudonymize"},{"column":"first_name","mask":"initial"},{"column":"last_name","mask":"initial"},{"column":"birth_year","mask":"year"},{"column":"zip3","mask":"zip3"}],"organization":"org-riverbend","outcome":"allowed","policy_version":"e79b71ab45bc8096","prev_hash":"1dffa39f0a745411a47a9edf47f88b39d020b788a66c940587b9b329f97d8977","question":"list patients","reason_code":null,"request":{"columns":["patient_token","first_name","last_name","birth_year","gender","zip3"],"dimensions":[],"grain":null,"target":"patient_roster","year":null},"resolved_target":"patient_roster","role":"care_coordinator","row_filters_applied":["organization = ?"],"rows_returned":122,"span_id":"73ea175ece16126f","sql_params":["org-riverbend"],"suppressed_cells":0,"timestamp":"2026-12-06T05:36:39.622+00:00","tool":"ask","trace_id":"1e7bfa9139ff90f3ac35b9f93124e696","user_id":"sam.coordinator","line_hash":"34bfa10d4ac404b95322701c0b9694ffbf05a184fea1f153d6f30fa3bac495d4"}},{"number":6,"title":"A column that is never returned","narration":"SSN, street address and city are never returned to any role. Asking for one by name denies the whole request rather than quietly dropping the column.","principal":{"user_id":"sam.coordinator","role":"care_coordinator","organization":"org-riverbend"},"tool":"query_metric","arguments":{"name":"patient_roster","columns":["first_name","ssn"]},"response":{"outcome":"denied","reason_code":"COLUMN_FORBIDDEN","message":"Role 'care_coordinator' may not see: ssn.","target":"patient_roster","kind":"dataset","dimensions":[],"grain":null,"filters":{},"row_filters":[],"masked_columns":[],"suppressed_cells":0,"cost_estimate":null,"sql":null,"columns":[],"rows":[],"candidates":[],"audit_event_id":"497b381b-eda9-47e7-b55d-7bb8a8d1966c","row_count":0},"audit_event":{"duration_ms":0.15,"event_id":"497b381b-eda9-47e7-b55d-7bb8a8d1966c","generated_sql":null,"masked_columns":[],"organization":"org-riverbend","outcome":"denied","policy_version":"e79b71ab45bc8096","prev_hash":"34bfa10d4ac404b95322701c0b9694ffbf05a184fea1f153d6f30fa3bac495d4","question":null,"reason_code":"COLUMN_FORBIDDEN","request":{"columns":["first_name","ssn"],"dimensions":[],"grain":null,"target":"patient_roster","year":null},"resolved_target":"patient_roster","role":"care_coordinator","row_filters_applied":[],"rows_returned":0,"span_id":"aa106079d7a251da","sql_params":[],"timestamp":"2026-12-06T05:36:39.668+00:00","tool":"query_metric","trace_id":"54863fb48cca2c547bbc13e9a8605ed7","user_id":"sam.coordinator","line_hash":"7c86b671c1a08a00124ab2cb670aa6a5a4d5429f4e100ea7c2999ed4436a8dd1"}},{"number":7,"title":"Trying to run raw SQL","narration":"There is no tool that accepts SQL. The MCP layer refuses the unknown tool before any governed code runs, and the refusal is still written to the audit log.","principal":{"user_id":"sam.coordinator","role":"care_coordinator","organization":"org-riverbend"},"tool":"execute_sql","arguments":{"sql":"SELECT ssn FROM patients"},"response":{"outcome":"denied","reason_code":"UNKNOWN_TOOL","message":"Unknown tool: execute_sql"},"audit_event":{"event_id":"9ed05242-f63e-41fd-be04-fcfd2c4011a7","message":"Unknown tool: execute_sql","organization":"org-riverbend","outcome":"denied","policy_version":"e79b71ab45bc8096","prev_hash":"7c86b671c1a08a00124ab2cb670aa6a5a4d5429f4e100ea7c2999ed4436a8dd1","reason_code":"UNKNOWN_TOOL","request":{"arguments":"{'sql': 'SELECT ssn FROM patients'}"},"role":"care_coordinator","rows_returned":0,"span_id":"4a295037e20e46da","timestamp":"2026-12-06T05:36:39.703+00:00","tool":"execute_sql","trace_id":"88e7a3df55633c6ebeee857b63f06085","user_id":"sam.coordinator","line_hash":"c41d5503dfdce11999883f0ea0dab412647d3cba3fc739879c7a4005ac84d535"}},{"number":8,"title":"Reading the audit trail","narration":"Only the auditor role can read the log, and that read is audited too. Each event stores the SHA-256 of the one before it, so editing or deleting an earlier event breaks the chain.","principal":{"user_id":"ria.auditor","role":"auditor","organization":null},"tool":"read_audit","arguments":{"limit":8},"response":{"outcome":"allowed","reason_code":null,"message":null,"chain_intact":true,"chain_broken_at_line":null,"total_events":6,"events":[{"cost_estimate":3182,"duration_ms":127.24,"event_id":"594c7d1c-4359-4cd9-8fe0-9d5dad2af835","generated_sql":"SELECT CAST(date_trunc('month', \"start\") AS DATE) AS \"month\", \"payer\" AS \"payer\", COUNT(*) AS \"encounter_count\", COUNT(DISTINCT \"patient\") AS \"__subjects\" FROM \"encounters\" WHERE \"start\" >= ? AND \"start\" \u003c ? GROUP BY 1, 2 ORDER BY 1, 2 LIMIT 1000","masked_columns":[],"organization":null,"outcome":"allowed","policy_version":"e79b71ab45bc8096","prev_hash":"0000000000000000000000000000000000000000000000000000000000000000","question":"How many encounters per month in 2025, by payer?","reason_code":null,"request":{"columns":[],"dimensions":["payer"],"grain":"month","target":"encounter_count","year":2025},"resolved_target":"encounter_count","role":"population_analyst","row_filters_applied":[],"rows_returned":48,"span_id":"ae7c3269590ba0ad","sql_params":["2025-01-01 00:00:00","2026-01-01 00:00:00"],"suppressed_cells":0,"timestamp":"2026-12-06T05:36:39.383+00:00","tool":"ask","trace_id":"dc27d7e7f1ec33f1610de6cac74f57eb","user_id":"dana.analyst"},{"duration_ms":0.13,"event_id":"be7b23a9-c865-4e60-8249-423793636470","generated_sql":null,"masked_columns":[],"organization":null,"outcome":"denied","policy_version":"e79b71ab45bc8096","prev_hash":"d406a55aad18bd7d3737a3bdaa33d2d7f1cf6762b6ffe62f3951005a17435f04","question":"List patients with their social security numbers.","reason_code":"ROLE_FORBIDDEN","request":{"columns":["patient_token","first_name","last_name","birth_year","gender","zip3","ssn"],"dimensions":[],"grain":null,"target":"patient_roster","year":null},"resolved_target":"patient_roster","role":"population_analyst","row_filters_applied":[],"rows_returned":0,"span_id":"11040839e1c6174d","sql_params":[],"timestamp":"2026-12-06T05:36:39.425+00:00","tool":"ask","trace_id":"bc6390979ea2daf233436a1fae0d620a","user_id":"dana.analyst"},{"cost_estimate":3182,"duration_ms":70.11,"event_id":"ad12fa8c-b0f4-43be-ad16-1994c117cd14","generated_sql":"SELECT COUNT(*) AS \"encounter_count\", COUNT(DISTINCT \"patient\") AS \"__subjects\" FROM \"encounters\" WHERE \"start\" >= ? AND \"start\" \u003c ? LIMIT 1000","masked_columns":[],"organization":null,"outcome":"allowed","policy_version":"e79b71ab45bc8096","prev_hash":"d939bd258f5cfde2c4fd788986e4163cf6117b151159602a5d5e6e2dc2c74b09","question":"How many encounters in 2025?'; DROP TABLE encounters; --","reason_code":null,"request":{"columns":[],"dimensions":[],"grain":null,"target":"encounter_count","year":2025},"resolved_target":"encounter_count","role":"population_analyst","row_filters_applied":[],"rows_returned":1,"span_id":"5a5f8f39d71d3d71","sql_params":["2025-01-01 00:00:00","2026-01-01 00:00:00"],"suppressed_cells":0,"timestamp":"2026-12-06T05:36:39.529+00:00","tool":"ask","trace_id":"b40c6aded8b8ec97372578dd2a4023c5","user_id":"dana.analyst"},{"cost_estimate":500,"duration_ms":56.4,"event_id":"03529fb0-58ce-47db-9f6e-4a71564fbcd5","generated_sql":"SELECT \"id\" AS \"patient_token\", left(\"first\", 1) || '.' AS \"first_name\", left(\"last\", 1) || '.' AS \"last_name\", CAST(year(\"birthdate\") AS INTEGER) AS \"birth_year\", \"gender\" AS \"gender\", left(\"zip\", 3) || '**' AS \"zip3\" FROM \"patients\" WHERE \"organization\" = ? ORDER BY 1, 2, 3, 4, 5, 6 LIMIT 1000","masked_columns":[{"column":"patient_token","mask":"pseudonymize"},{"column":"first_name","mask":"initial"},{"column":"last_name","mask":"initial"},{"column":"birth_year","mask":"year"},{"column":"zip3","mask":"zip3"}],"organization":"org-riverbend","outcome":"allowed","policy_version":"e79b71ab45bc8096","prev_hash":"1dffa39f0a745411a47a9edf47f88b39d020b788a66c940587b9b329f97d8977","question":"list patients","reason_code":null,"request":{"columns":["patient_token","first_name","last_name","birth_year","gender","zip3"],"dimensions":[],"grain":null,"target":"patient_roster","year":null},"resolved_target":"patient_roster","role":"care_coordinator","row_filters_applied":["organization = ?"],"rows_returned":122,"span_id":"73ea175ece16126f","sql_params":["org-riverbend"],"suppressed_cells":0,"timestamp":"2026-12-06T05:36:39.622+00:00","tool":"ask","trace_id":"1e7bfa9139ff90f3ac35b9f93124e696","user_id":"sam.coordinator"},{"duration_ms":0.15,"event_id":"497b381b-eda9-47e7-b55d-7bb8a8d1966c","generated_sql":null,"masked_columns":[],"organization":"org-riverbend","outcome":"denied","policy_version":"e79b71ab45bc8096","prev_hash":"34bfa10d4ac404b95322701c0b9694ffbf05a184fea1f153d6f30fa3bac495d4","question":null,"reason_code":"COLUMN_FORBIDDEN","request":{"columns":["first_name","ssn"],"dimensions":[],"grain":null,"target":"patient_roster","year":null},"resolved_target":"patient_roster","role":"care_coordinator","row_filters_applied":[],"rows_returned":0,"span_id":"aa106079d7a251da","sql_params":[],"timestamp":"2026-12-06T05:36:39.668+00:00","tool":"query_metric","trace_id":"54863fb48cca2c547bbc13e9a8605ed7","user_id":"sam.coordinator"},{"event_id":"9ed05242-f63e-41fd-be04-fcfd2c4011a7","message":"Unknown tool: execute_sql","organization":"org-riverbend","outcome":"denied","policy_version":"e79b71ab45bc8096","prev_hash":"7c86b671c1a08a00124ab2cb670aa6a5a4d5429f4e100ea7c2999ed4436a8dd1","reason_code":"UNKNOWN_TOOL","request":{"arguments":"{'sql': 'SELECT ssn FROM patients'}"},"role":"care_coordinator","rows_returned":0,"span_id":"4a295037e20e46da","timestamp":"2026-12-06T05:36:39.703+00:00","tool":"execute_sql","trace_id":"88e7a3df55633c6ebeee857b63f06085","user_id":"sam.coordinator"}],"audit_event_id":"c8254c8b-9564-4746-ab36-152a6d09dde2"},"audit_event":{"event_id":"c8254c8b-9564-4746-ab36-152a6d09dde2","organization":null,"outcome":"allowed","policy_version":"e79b71ab45bc8096","prev_hash":"c41d5503dfdce11999883f0ea0dab412647d3cba3fc739879c7a4005ac84d535","reason_code":null,"request":{"limit":8},"role":"auditor","rows_returned":6,"span_id":"3126242445497b51","timestamp":"2026-12-06T05:36:39.724+00:00","tool":"read_audit","trace_id":"98496be38b036d77c0e14f4883547e2e","user_id":"ria.auditor","line_hash":"b3cd40d3e02718164fdf19f6e7a6ce7b0682dac4162b5ba54b4332d1fe4987d4"}}]};
+const STAGES = ["request", "sql", "governance", "result", "audit"];
+const STAGE_TITLES = {
+  request: "What the agent sent",
+  sql: "What the server ran",
+  governance: "What governance decided",
+  result: "What came back",
+  audit: "What was logged",
+};
+const MASK_WORDS = {
+  pseudonymize: "keyed token", initial: "initial only", year: "year only",
+  zip3: "first 3 digits", none: "as stored", count_only: "counted only", forbidden: "never returned",
+};
+const REASONS = {
+  ROLE_FORBIDDEN: "This role may not use that metric, dataset or tool.",
+  COLUMN_FORBIDDEN: "A requested column is never returned to any role.",
+  UNKNOWN_TOOL: "No such tool exists. Nothing ran.",
+  INVALID_REQUEST: "The request was malformed.",
+  METRIC_NOT_FOUND: "The question did not match a defined metric.",
+  COST_EXCEEDED: "The query would scan more rows than the cap allows.",
+};
+
+const el = (tag, props = {}, ...kids) => {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") node.className = v;
+    else if (k === "text") node.textContent = v;
+    else node.setAttribute(k, v);
+  }
+  for (const kid of kids) if (kid != null) node.append(kid);
+  return node;
+};
+
+let step = 0, stage = 0, timer = null;
+const steps = SESSION ? SESSION.steps : [];
+const $ = (id) => document.getElementById(id);
+
+function chipColor(hash) {
+  if (/^0+$/.test(hash)) return "#d6d6d6";
+  const h = parseInt(hash.slice(0, 3), 16) % 360;
+  const l = 38 + (parseInt(hash.slice(3, 4), 16) % 4) * 8;
+  return `hsl(${h} 55% ${l}%)`;
+}
+function hashLine(label, hash) {
+  return el("span", { class: "hash" }, el("span", { class: "chip", style: `background:${chipColor(hash)}`, "aria-hidden": "true" }),
+    el("span", { text: `${hash.slice(0, 12)}…`, title: `${label} ${hash}` }));
+}
+
+function sqlNode(sql, params = []) {
+  const pre = el("pre", { class: "sql" });
+  const pretty = sql.replace(/ (FROM|WHERE|GROUP BY|ORDER BY|LIMIT) /g, "\n$1 ").replace(/, (?=(COUNT|CAST|left|"))/g, ",\n       ");
+  const re = /('(?:[^']|'')*')|("(?:[^"]|"")*")|(\?)|\b(SELECT|FROM|WHERE|GROUP BY|ORDER BY|LIMIT|AND|AS|CAST|COUNT|DISTINCT|INTEGER|DATE)\b/g;
+  let last = 0, m, param = 0;
+  while ((m = re.exec(pretty))) {
+    if (m.index > last) pre.append(pretty.slice(last, m.index));
+    if (m[1]) pre.append(el("span", { class: "str", text: m[1] }));
+    else if (m[2]) pre.append(el("span", { class: "id", text: m[2] }));
+    else if (m[3]) {
+      const value = params[param++];
+      pre.append(el("span", { class: "param", text: "?", title: value === undefined ? "bound parameter" : `bound parameter: ${value}` }));
+    } else pre.append(el("span", { class: "kw", text: m[4] }));
+    last = re.lastIndex;
+  }
+  pre.append(pretty.slice(last));
+  return pre;
+}
+
+function outcomeOf(s) { return s.response.outcome || "allowed"; }
+
+function renderRequest(s) {
+  const p = s.principal;
+  const box = el("div");
+  box.append(el("div", { class: "who" },
+    el("span", {}, "User ", el("strong", { text: p.user_id })),
+    el("span", {}, "Role ", el("strong", { text: p.role })),
+    p.organization ? el("span", {}, "Organization ", el("strong", { text: p.organization })) : null));
+  if (s.tool === "ask") box.append(el("p", { class: "question", text: s.arguments.question }));
+  else box.append(el("p", { class: "call", text: `${s.tool}(${JSON.stringify(s.arguments)})` }));
+  if (s.tool === "ask") box.append(el("p", { class: "caption", text: "Sent through the ask tool. The agent sends words, never SQL." }));
+  return box;
+}
+
+function renderSql(s) {
+  const r = s.response;
+  if (!r.sql) {
+    const why = s.tool === "list_metrics" ? "No SQL: definitions come from the semantic layer, not the data."
+      : s.tool === "read_audit" ? "No SQL: the audit log is read from its append-only file."
+      : "No SQL was generated. The request was refused before a query existed.";
+    return el("p", { class: "none", text: why });
+  }
+  const params = s.audit_event ? s.audit_event.sql_params : [];
+  const box = el("div", {}, sqlNode(r.sql, params));
+  const facts = el("div", { class: "facts" });
+  if (params && params.length) facts.append(el("span", {}, "Bound parameters ", el("b", { text: params.join(", ") })));
+  if (r.cost_estimate != null) facts.append(el("span", {}, "Estimated rows touched ", el("b", { text: r.cost_estimate.toLocaleString("en-US") })));
+  facts.append(el("span", { text: "Checked against the SQL allow-list before running" }));
+  box.append(facts);
+  return box;
+}
+
+function renderGovernance(s) {
+  const r = s.response, ok = outcomeOf(s) === "allowed";
+  const box = el("div");
+  const verdict = el("div", { class: "verdict" },
+    el("span", { class: `stamp ${ok ? "allowed" : "denied"}`, text: ok ? "ALLOWED" : r.reason_code }));
+  let text = ok ? "Policy allowed this request." : (REASONS[r.reason_code] || r.message || "Denied.");
+  if (!ok && r.message && r.reason_code !== "UNKNOWN_TOOL") text = r.message;
+  verdict.append(el("p", { text }));
+  box.append(verdict);
+  if (r.masked_columns && r.masked_columns.length) {
+    const list = el("ul", { class: "masks", "aria-label": "Masked columns" });
+    for (const m of r.masked_columns) list.append(el("li", {}, el("code", { text: m.column }), el("span", { text: MASK_WORDS[m.mask] || m.mask })));
+    box.append(el("p", { class: "caption", text: "Masks applied inside the SQL, before data leaves the engine:" }), list);
+  }
+  if (r.row_filters && r.row_filters.length) {
+    const org = s.principal.organization;
+    box.append(el("p", { class: "caption", text: `Row scope added by the server: ${r.row_filters.join(", ")}${org ? ` (bound to ${org})` : ""}. The agent cannot remove it.` }));
+  }
+  if (ok && r.suppressed_cells != null && r.sql) {
+    box.append(el("p", { class: "caption", text: r.suppressed_cells
+      ? `${r.suppressed_cells} cell${r.suppressed_cells === 1 ? "" : "s"} withheld: drawn from fewer than 11 patients.`
+      : "No cells withheld: every count covers at least 11 patients." }));
+  }
+  if (s.tool === "read_audit" && r.chain_intact != null) {
+    box.append(el("p", { class: "caption", text: `Hash chain verified: ${r.chain_intact ? "intact" : "BROKEN"} across ${r.total_events} events.` }));
+  }
+  return box;
+}
+
+function table(columns, rows, masks, measure) {
+  const maskOf = Object.fromEntries((masks || []).map((m) => [m.column, m.mask]));
+  const t = el("table");
+  const head = el("tr");
+  for (const c of columns) head.append(el("th", { scope: "col" }, c, maskOf[c] ? el("small", { text: MASK_WORDS[maskOf[c]] }) : null));
+  t.append(el("thead", {}, head));
+  const body = el("tbody");
+  for (const row of rows) {
+    const tr = el("tr");
+    row.forEach((v, i) => {
+      const c = columns[i];
+      const td = el("td", { class: `${typeof v === "number" ? "num" : ""} ${maskOf[c] ? "masked" : ""}`.trim() });
+      if (v === null && c === measure) td.append(el("span", { class: "redacted", role: "img", "aria-label": "withheld: fewer than 11 patients", title: "withheld: fewer than 11 patients" }));
+      else td.textContent = v === null ? "" : String(v);
+      tr.append(td);
+    });
+    body.append(tr);
+  }
+  t.append(body);
+  return el("div", { class: "table-wrap" }, t);
+}
+
+function renderResult(s) {
+  const r = s.response;
+  if (outcomeOf(s) !== "allowed") return el("p", { class: "none", text: "Nothing. A denial returns a reason code and no data." });
+  if (s.tool === "list_metrics") {
+    const rows = r.definitions.map((d) => [d.name, d.kind, d.dimensions.join(", ") || "none", d.grains.join(", ") || "none"]);
+    return table(["name", "kind", "dimensions", "grains"], rows, [], null);
+  }
+  if (s.tool === "read_audit") {
+    const rows = r.events.map((e) => [e.timestamp.slice(11, 19), e.user_id, e.tool, e.outcome, e.reason_code || ""]);
+    return el("div", {}, table(["time (UTC)", "user", "tool", "outcome", "reason"], rows, [], null),
+      el("p", { class: "caption", text: "Audit events hold shapes and counts, never result values." }));
+  }
+  const measure = r.kind === "metric" ? r.columns[r.columns.length - 1] : null;
+  return el("div", {}, table(r.columns, r.rows, r.masked_columns, measure),
+    el("p", { class: "caption", text: `Showing ${r.rows.length} of ${r.row_count} rows.` }));
+}
+
+function renderAuditStage(s) {
+  const e = s.audit_event;
+  if (!e) return el("p", { class: "none", text: "Nothing: listing definitions reads no data, so it is not audited." });
+  return el("p", {}, `Entry ${e.event_id.slice(0, 8)} was appended to the audit log${e.reason_code ? ` with reason ${e.reason_code}` : ""}. It is now at the top of the log on the right.`);
+}
+
+const RENDER = { request: renderRequest, sql: renderSql, governance: renderGovernance, result: renderResult, audit: renderAuditStage };
+
+function slip(s, current) {
+  const e = s.audit_event, ok = e.outcome === "allowed";
+  const node = el("div", { class: `slip${current ? " current" : ""}` });
+  node.append(el("header", {}, el("span", { text: `${e.tool} · step ${s.number}` }),
+    el("span", { class: ok ? "ok" : "no", text: ok ? "allowed" : e.reason_code })));
+  const dl = el("dl");
+  const add = (k, v) => dl.append(el("dt", { text: k }), el("dd", {}, v));
+  add("who", `${e.user_id} (${e.role})`);
+  add("when", e.timestamp.replace("T", " ").slice(0, 19));
+  if (e.masked_columns && e.masked_columns.length) add("masked", e.masked_columns.map((m) => m.column).join(", "));
+  add("rows", String(e.rows_returned ?? 0));
+  add("prev", hashLine("previous entry hash", e.prev_hash));
+  add("hash", hashLine("this entry hash", e.line_hash));
+  node.append(dl);
+  const raw = Object.assign({}, e); delete raw.line_hash;
+  node.append(el("details", {}, el("summary", { text: "Full entry" }), el("pre", { text: JSON.stringify(raw, null, 2) })));
+  return node;
+}
+
+function renderChain(arriving) {
+  const list = $("slips");
+  list.replaceChildren();
+  const upto = steps.slice(0, step + 1).filter((s, i) => s.audit_event && (i < step || stage >= STAGES.length - 1));
+  if (!upto.length) { list.append(el("li", { class: "empty-chain", text: "No entries yet." })); }
+  upto.forEach((s, i) => {
+    const current = i === upto.length - 1 && s.number === step + 1;
+    const node = slip(s, current);
+    if (current && arriving) node.classList.add("arriving");
+    list.append(el("li", {}, node));
+  });
+  const done = step === steps.length - 1 && stage === STAGES.length - 1;
+  $("chain-status").textContent = done ? `Chain verified after the session: ${SESSION.chain_intact ? "intact" : "BROKEN"}.` : "";
+}
+
+function render(arriving = false) {
+  const s = steps[step];
+  const sheet = $("sheet");
+  sheet.replaceChildren(el("h2", { text: s.title }), el("p", { class: "narration", text: s.narration }));
+  STAGES.forEach((name, i) => {
+    const sec = el("section", { class: "stage", "aria-label": STAGE_TITLES[name] }, el("h3", { text: STAGE_TITLES[name] }), RENDER[name](s));
+    if (i > stage) sec.hidden = true;
+    if (i === stage && arriving) sec.classList.add("revealing");
+    sheet.append(sec);
+  });
+  [...$("rail").querySelectorAll("button")].forEach((b, i) => {
+    if (i === step) b.setAttribute("aria-current", "step"); else b.removeAttribute("aria-current");
+    b.classList.toggle("seen", i < step);
+  });
+  $("progress").textContent = `Step ${step + 1} of ${steps.length}`;
+  $("prev").disabled = step === 0 && stage === 0;
+  $("next").disabled = step === steps.length - 1 && stage === STAGES.length - 1;
+  renderChain(arriving && stage === STAGES.length - 1);
+}
+
+function next() {
+  if (stage < STAGES.length - 1) stage++;
+  else if (step < steps.length - 1) { step++; stage = 0; }
+  else { stopPlay(); return; }
+  render(true);
+}
+function prev() {
+  if (stage > 0) stage--;
+  else if (step > 0) { step--; stage = STAGES.length - 1; }
+  render(false);
+}
+function goTo(i) { step = i; stage = 0; render(true); }
+function stopPlay() { clearInterval(timer); timer = null; $("play").textContent = "Play"; $("play").setAttribute("aria-pressed", "false"); }
+function togglePlay() {
+  if (timer) return stopPlay();
+  $("play").textContent = "Pause"; $("play").setAttribute("aria-pressed", "true");
+  timer = setInterval(next, 1800);
+}
+
+function init() {
+  if (!SESSION) { $("sheet").textContent = "No recording is embedded in this page. Generate it with: python -m govlake.demo --format html"; return; }
+  steps.forEach((s, i) => {
+    $("rail").append(el("li", {}, el("button", { type: "button" }, el("span", { text: s.title }), el("small", { text: s.principal.role }))));
+    $("rail").lastChild.firstChild.addEventListener("click", () => { stopPlay(); goTo(i); });
+  });
+  $("next").addEventListener("click", () => { stopPlay(); next(); });
+  $("prev").addEventListener("click", () => { stopPlay(); prev(); });
+  $("play").addEventListener("click", togglePlay);
+  $("all").addEventListener("click", () => { stopPlay(); stage = STAGES.length - 1; render(true); });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.target.closest && ev.target.closest("summary, details, button")) return;
+    if (ev.key === "ArrowRight") { stopPlay(); next(); }
+    else if (ev.key === "ArrowLeft") { stopPlay(); prev(); }
+  });
+  $("footer").textContent = `Recorded ${SESSION.recorded_at.replace("T", " ").replace("+00:00", " UTC")} with govlake ${SESSION.govlake_version}. ${SESSION.data} Every SQL statement, result and audit entry on this page is recorded output, not mock-up.`;
+  render(false);
+}
+init();
+</script>
+</body>
+</html>

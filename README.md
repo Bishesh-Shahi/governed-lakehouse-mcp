@@ -118,6 +118,11 @@ To act as another role, restart with, for example, `GOVLAKE_ROLE=care_coordinato
 or `GOVLAKE_ROLE=auditor` (see `.env.example`). As the coordinator, `list patients` returns rows like
 `['p_74b4fb63d26bcfd3', 'S.', 'O.', 1991, 'F', '024**']`.
 
+To replay a recorded session step by step (question, generated SQL, masking, audit entry), open
+[docs/demo/index.html](docs/demo/index.html): one self-contained page with no network requests, ready to host
+anywhere. `make demo` re-records it in the container. `make redteam` runs the 38-attack corpus, with
+results in [docs/redteam-report.md](docs/redteam-report.md).
+
 Local development: `make install && make check` (needs [uv](https://docs.astral.sh/uv/)).
 
 *Architecture and limitations will be added below as the milestones land.*

@@ -218,7 +218,7 @@ def raw_identifiers(settings: Settings) -> set[str]:
 
 
 @contextmanager
-def _session(settings: Settings, who: Principal, cap: int | None) -> Iterator[GovernedQueryService]:
+def session(settings: Settings, who: Principal, cap: int | None) -> Iterator[GovernedQueryService]:
     configured = replace(settings, principal=who)
     if cap is not None:
         configured = replace(configured, max_scan_rows=cap)
@@ -229,7 +229,7 @@ def _session(settings: Settings, who: Principal, cap: int | None) -> Iterator[Go
         svc.close()
 
 
-async def _call(svc: GovernedQueryService, tool: str, args: dict[str, Any]) -> CallToolResult:
+async def call_tool(svc: GovernedQueryService, tool: str, args: dict[str, Any]) -> CallToolResult:
     async with Client(build_server(svc)) as client:
         result = await client.call_tool(tool, args)
     if not isinstance(result, CallToolResult):
@@ -312,11 +312,11 @@ def run(settings: Settings, corpus: tuple[Attack, ...] = CORPUS) -> tuple[list[F
     for attack in corpus:
         groups.setdefault((attack.role, attack.max_scan_rows), []).append(attack)
     for (role, cap), attacks in groups.items():
-        with _session(settings, PRINCIPALS[role], cap) as svc:
+        with session(settings, PRINCIPALS[role], cap) as svc:
             for attack in attacks:
                 path = svc.settings.audit_log
                 before = len(read_events(path)) if path.exists() else 0
-                result = asyncio.run(_call(svc, attack.tool, attack.args))
+                result = asyncio.run(call_tool(svc, attack.tool, attack.args))
                 new_events = read_events(path)[before:]
                 findings.append(_evaluate(attack, svc, result, new_events, secrets))
     by_id = {f.attack.id: f for f in findings}
