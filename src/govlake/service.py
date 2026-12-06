@@ -375,6 +375,26 @@ class GovernedQueryService:
             log.exception("could not annotate span")
         return event
 
+    def audit_refused_call(
+        self, tool: str, arguments: Any, reason_code: str, message: str
+    ) -> dict[str, Any] | None:
+        """Audit a tool call the MCP layer refused before our code ran (bad arguments, unknown
+        tool). The arguments are kept as evidence, truncated, since they may be hostile."""
+        who = self.settings.principal
+        with self.tracer.start_as_current_span("govlake.refused_call") as span:
+            return self._record(
+                who,
+                tool,
+                {
+                    "request": {"arguments": repr(arguments)[:MAX_QUESTION_CHARS]},
+                    "rows_returned": 0,
+                    "outcome": "denied",
+                    "reason_code": reason_code,
+                    "message": message[:500],
+                },
+                span,
+            )
+
     # --- audit log access ---------------------------------------------------------------------
 
     def read_audit(self, limit: int = 20, principal: Principal | None = None) -> AuditReadResult:

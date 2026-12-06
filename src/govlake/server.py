@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Literal, TypedDict
+from typing import Any, Literal, TypedDict
 
+from mcp.server.context import CallNext, HandlerResult, ServerMiddleware, ServerRequestContext
 from mcp.server.mcpserver import MCPServer
 from pydantic import BaseModel
 
@@ -28,6 +29,65 @@ class Catalog(BaseModel):
     definitions: list[DefinitionInfo]
 
 
+class AuditRefusedCalls(ServerMiddleware[Any]):
+    """Audit tool calls the SDK refuses before our tools run.
+
+    Malformed arguments and unknown tools never reach the service, so without this they would
+    be blocked but not logged. Our own tools never return is_error, so an error result (or a
+    raised error) on tools/call means the call was refused upstream of governance.
+    """
+
+    def __init__(self, service: GovernedQueryService) -> None:
+        self.service = service
+
+    async def __call__(
+        self, ctx: ServerRequestContext[Any, Any], call_next: CallNext
+    ) -> HandlerResult:
+        if ctx.method != "tools/call":
+            return await call_next(ctx)
+        params = ctx.params or {}
+        name = params.get("name")
+        tool = name if isinstance(name, str) else "<missing>"
+        arguments = params.get("arguments")
+        try:
+            result = await call_next(ctx)
+        except Exception as err:
+            self.service.audit_refused_call(tool, arguments, "INVALID_REQUEST", str(err))
+            raise
+        if _is_error(result):
+            known = tool in TOOL_NAMES
+            self.service.audit_refused_call(
+                tool,
+                arguments,
+                "INVALID_REQUEST" if known else "UNKNOWN_TOOL",
+                _error_text(result),
+            )
+        return result
+
+
+def _is_error(result: HandlerResult) -> bool:
+    if isinstance(result, dict):
+        return bool(result.get("isError") or result.get("is_error"))
+    return bool(getattr(result, "is_error", False))
+
+
+def _error_text(result: HandlerResult) -> str:
+    content = (
+        result.get("content") if isinstance(result, dict) else getattr(result, "content", None)
+    )
+    try:
+        first = (content or [])[0]
+        text = first.get("text") if isinstance(first, dict) else getattr(first, "text", "")
+        return str(text)
+    except (IndexError, TypeError):
+        return "refused"
+
+
+TOOL_NAMES = frozenset(
+    {"health", "list_metrics", "describe_metric", "ask", "query_metric", "read_audit"}
+)
+
+
 def build_server(service: GovernedQueryService | None = None) -> MCPServer:
     """Create the MCP server with all tools registered."""
     svc = service or GovernedQueryService(Settings.from_env())
@@ -35,6 +95,7 @@ def build_server(service: GovernedQueryService | None = None) -> MCPServer:
         name="govlake",
         version=__version__,
         instructions=INSTRUCTIONS,
+        middleware=[AuditRefusedCalls(svc)],
     )
 
     @server.tool(description="Report that the server is up, and its version.")

@@ -14,6 +14,8 @@ from govlake.policy import Mask, Policy
 from govlake.resolver import Request
 from govlake.semantic import Dataset, Field_, Grain, Metric, SemanticLayer, Target
 
+MIN_YEAR, MAX_YEAR = 1900, 2100
+
 # Masks that may leave the server in a dataset column. count_only and forbid never may.
 OUTPUT_MASKS: frozenset[Mask] = frozenset({"none", "initial", "year", "zip3", "pseudonymize"})
 
@@ -108,6 +110,8 @@ def _output_allowed(output: Output, target: Target) -> bool:
 
 def _check_shape(request: Request, target: Target) -> list[tuple[str, Field_]] | Denial:
     """Validate the request against the definition; return (output name, field) pairs."""
+    if request.year is not None and not MIN_YEAR <= request.year <= MAX_YEAR:
+        return Denial("INVALID_REQUEST", f"year must be between {MIN_YEAR} and {MAX_YEAR}.")
     if isinstance(target, Metric):
         if request.columns:
             return Denial("INVALID_REQUEST", "Metrics take dimensions, not columns.")
