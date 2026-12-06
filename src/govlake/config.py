@@ -13,6 +13,7 @@ class Principal:
 
     user_id: str
     role: str
+    organization: str | None = None
 
 
 @dataclass(frozen=True)
@@ -39,5 +40,6 @@ class Settings:
             principal=Principal(
                 user_id=os.environ.get("GOVLAKE_USER", "demo-user"),
                 role=os.environ.get("GOVLAKE_ROLE", "population_analyst"),
+                organization=os.environ.get("GOVLAKE_ORG") or None,
             ),
         )

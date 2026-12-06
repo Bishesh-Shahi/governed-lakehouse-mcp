@@ -4,12 +4,21 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from govlake import semantic
-from govlake.compiler import MAX_ROWS, compile_request
-from govlake.resolver import MAX_QUESTION_CHARS, MetricRequest, Unresolved, resolve
+from govlake import policy, semantic
+from govlake.compiler import MAX_ROWS, CompiledQuery, compile_plan
+from govlake.config import Principal
+from govlake.governance import Plan, authorize
+from govlake.resolver import MAX_QUESTION_CHARS, Request, Unresolved, resolve
 
 LAYER = semantic.load()
-METRIC = LAYER.metrics[0]
+POLICY = policy.load()
+ANALYST = Principal("t", "population_analyst")
+
+
+def compiled(request: Request, who: Principal = ANALYST) -> CompiledQuery:
+    plan = authorize(request, who, LAYER, POLICY)
+    assert isinstance(plan, Plan), plan
+    return compile_plan(plan)
 
 
 # --- semantic layer -----------------------------------------------------------------------------
@@ -17,7 +26,8 @@ METRIC = LAYER.metrics[0]
 
 def test_packaged_layer_loads() -> None:
     assert LAYER.get("encounter_count") is not None
-    assert LAYER.sources == {"encounters"}
+    assert LAYER.get("patient_roster") is not None
+    assert LAYER.sources == {"encounters", "patients"}
 
 
 @pytest.mark.parametrize("bad", ['encounters"; DROP TABLE x; --', "Encounters", "1table", "a b"])
@@ -41,17 +51,17 @@ def test_layer_rejects_unsafe_identifiers(tmp_path: Path, bad: str) -> None:
     [
         (
             "How many encounters per month in 2025?",
-            MetricRequest("encounter_count", grain="month", year=2025),
+            Request("encounter_count", grain="month", year=2025),
         ),
-        ("visits by payer in 2024", MetricRequest("encounter_count", ("payer",), year=2024)),
+        ("visits by payer in 2024", Request("encounter_count", ("payer",), year=2024)),
         (
             "Monthly encounter count by visit type",
-            MetricRequest("encounter_count", ("encounter_class",), grain="month"),
+            Request("encounter_count", ("encounter_class",), grain="month"),
         ),
-        ("total number of encounters", MetricRequest("encounter_count")),
+        ("total number of encounters", Request("encounter_count")),
     ],
 )
-def test_resolves_questions(question: str, expected: MetricRequest) -> None:
+def test_resolves_questions(question: str, expected: Request) -> None:
     assert resolve(question, LAYER) == expected
 
 
@@ -72,9 +82,7 @@ def test_overlong_and_multi_year_questions_are_unresolved() -> None:
 
 
 def test_compiles_grain_dimension_and_year_filter() -> None:
-    q = compile_request(
-        MetricRequest("encounter_count", ("payer",), grain="month", year=2025), METRIC
-    )
+    q = compiled(Request("encounter_count", ("payer",), grain="month", year=2025))
     assert q.sql == (
         'SELECT CAST(date_trunc(\'month\', "start") AS DATE) AS "month", '
         '"payer" AS "payer", COUNT(*) AS "encounter_count" FROM "encounters" '
@@ -88,7 +96,7 @@ def test_compiles_grain_dimension_and_year_filter() -> None:
 def test_question_text_never_reaches_sql() -> None:
     hostile = "encounters'; DROP TABLE encounters; SELECT ssn FROM patients; --"
     request = resolve(hostile, LAYER)
-    assert isinstance(request, MetricRequest)
-    sql = compile_request(request, METRIC).sql
+    assert isinstance(request, Request)
+    sql = compiled(request).sql
     for fragment in ("DROP", "ssn", "patients", ";", "--"):
         assert fragment not in sql

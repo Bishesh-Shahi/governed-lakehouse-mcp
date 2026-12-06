@@ -1,8 +1,11 @@
 """Seeded synthetic data in Synthea's CSV schema (lower-cased column names).
 
 This keeps tests and CI hermetic. Real Synthea output uses the same column names, so it loads
-through the same path. Every value is fabricated: SSNs use the never-issued 999 area number
-(as Synthea does), and organizations, people and addresses are invented.
+through the same path. One addition: `patients.organization` is the organization the patient is
+attributed to (Synthea implies it through encounters); row-level rules filter on it.
+
+Every value is fabricated: SSNs use the never-issued 999 area number (as Synthea does), and
+organizations, people and addresses are invented.
 """
 
 from __future__ import annotations
@@ -50,6 +53,7 @@ PATIENTS_SCHEMA = pa.schema(
         ("city", pa.string()),
         ("state", pa.string()),
         ("zip", pa.string()),
+        ("organization", pa.string()),
     ]
 )
 ENCOUNTERS_SCHEMA = pa.schema(
@@ -104,6 +108,7 @@ def generate(n_patients: int = 500, seed: int = 42) -> dict[str, pa.Table]:
                 "city": rng.choice(CITIES),
                 "state": "Massachusetts",
                 "zip": f"02{rng.randrange(100, 1000)}",
+                "organization": org,
             }
         )
         for _ in range(rng.randint(1, 12)):

@@ -46,7 +46,13 @@ def test_tools_are_listed(service: GovernedQueryService) -> None:
         async with Client(build_server(service)) as client:
             return [t.name for t in (await client.list_tools()).tools]
 
-    assert sorted(asyncio.run(go())) == ["ask", "health"]
+    assert sorted(asyncio.run(go())) == [
+        "ask",
+        "describe_metric",
+        "health",
+        "list_metrics",
+        "query_metric",
+    ]
 
 
 def test_question_becomes_sql_result_and_audit_entry(
@@ -55,7 +61,8 @@ def test_question_becomes_sql_result_and_audit_entry(
     out = call_ask(service, "How many encounters per month in 2025?")
 
     assert out["outcome"] == "allowed"
-    assert out["metric"] == "encounter_count"
+    assert out["target"] == "encounter_count"
+    assert out["kind"] == "metric"
     assert out["columns"] == ["month", "encounter_count"]
     assert out["rows"] == oracle_monthly_counts(settings, 2025)
 
@@ -89,7 +96,7 @@ def test_unmatched_question_is_denied_without_sql_and_still_audited(
     assert out["outcome"] == "denied"
     assert out["reason_code"] == "METRIC_NOT_FOUND"
     assert out["sql"] is None and out["rows"] == []
-    assert out["candidates"] == ["encounter_count"]
+    assert set(out["candidates"]) == {"encounter_count", "patient_roster"}
 
     (event,) = read_events(settings.audit_log)
     assert event["outcome"] == "denied"

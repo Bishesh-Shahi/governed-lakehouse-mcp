@@ -1,10 +1,13 @@
-# The semantic layer. Agents can only ask for what is defined here.
-# Identifiers are validated on load; filter values are always bound as SQL parameters.
+# The semantic layer. Agents can only ask for what is defined here, and policy.yaml decides
+# which roles may see which of it. Identifiers are validated on load; values are always bound
+# as SQL parameters.
 version: 1
+
 metrics:
   - name: encounter_count
     description: Number of patient encounters of any class (wellness, ambulatory, emergency, ...).
     source: encounters
+    subject: patient # whose privacy a cell protects: used for small-cell suppression
     measure:
       agg: count
     time:
@@ -18,3 +21,38 @@ metrics:
         column: payer
         synonyms: [payer, insurer, insurance, plan]
     synonyms: [encounters, encounter count, visits, visit count, number of encounters]
+
+datasets:
+  - name: patient_roster
+    description: One row per patient attributed to an organization, with masked demographics.
+    source: patients
+    columns:
+      - name: patient_token
+        column: id
+        synonyms: [patient id, patient ids, mrn, medical record number, member id]
+      - name: first_name
+        column: first
+        synonyms: [first name, first names, name, names]
+      - name: last_name
+        column: last
+        synonyms: [last name, last names, surname, surnames, name, names]
+      - name: birth_year
+        column: birthdate
+        synonyms: [birthdate, birth date, date of birth, dob, birthday, birth year, age]
+      - name: gender
+        column: gender
+        synonyms: [gender, sex]
+      - name: zip3
+        column: zip
+        synonyms: [zip, zip code, zipcode, postal code]
+      - name: city
+        column: city
+        synonyms: [city, town]
+      - name: address
+        column: address
+        synonyms: [address, addresses, street, home address]
+      - name: ssn
+        column: ssn
+        synonyms: [ssn, ssns, social security, social security number, social security numbers]
+    default_columns: [patient_token, first_name, last_name, birth_year, gender, zip3]
+    synonyms: [patient roster, patient list, list patients, list of patients, which patients, roster]

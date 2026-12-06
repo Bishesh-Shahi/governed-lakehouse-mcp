@@ -1,10 +1,17 @@
-"""The governed query path: question -> metric request -> SQL -> DuckDB -> result + audit event."""
+"""The governed query path.
+
+question or structured request -> resolve -> authorize -> compile -> run -> result + audit event
+
+Every data request produces exactly one audit event, whatever happens. If the event cannot be
+written, no data is returned (fail closed).
+"""
 
 from __future__ import annotations
 
 import logging
 import threading
 import time
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Literal
@@ -14,10 +21,13 @@ from pydantic import BaseModel
 
 from govlake import lakehouse
 from govlake.audit import AuditLog
-from govlake.compiler import CompiledQuery, compile_request
+from govlake.compiler import CompiledQuery, compile_plan
 from govlake.config import Principal, Settings
-from govlake.resolver import MAX_QUESTION_CHARS, MetricRequest, Unresolved, resolve
-from govlake.semantic import SemanticLayer
+from govlake.governance import Denial, Plan, authorize
+from govlake.policy import Policy
+from govlake.policy import load as load_policy
+from govlake.resolver import MAX_QUESTION_CHARS, Request, Unresolved, resolve
+from govlake.semantic import Dataset, Grain, Metric, SemanticLayer
 from govlake.semantic import load as load_semantic
 
 log = logging.getLogger(__name__)
@@ -26,19 +36,42 @@ Outcome = Literal["allowed", "denied", "error"]
 Cell = str | int | float | bool | None
 
 
-class AskResult(BaseModel):
+class QueryResult(BaseModel):
     outcome: Outcome
     reason_code: str | None = None
     message: str | None = None
-    metric: str | None = None
+    target: str | None = None
+    kind: Literal["metric", "dataset"] | None = None
     dimensions: list[str] = []
     grain: str | None = None
     filters: dict[str, Any] = {}
+    row_filters: list[str] = []
+    masked_columns: list[dict[str, str]] = []
     sql: str | None = None
     columns: list[str] = []
     rows: list[list[Cell]] = []
     candidates: list[str] = []
     audit_event_id: str | None = None
+
+
+class DefinitionInfo(BaseModel):
+    name: str
+    kind: Literal["metric", "dataset"]
+    description: str
+    dimensions: list[str] = []
+    grains: list[str] = []
+    columns: dict[str, str] = {}  # column -> how it is returned to this role
+    synonyms: list[str] = []
+
+
+@dataclass
+class _Attempt:
+    """What is known about a request so far; an error keeps it for the audit event."""
+
+    request: Request | None = None
+    plan: Plan | None = None
+    query: CompiledQuery | None = None
+    extra: dict[str, Any] = field(default_factory=dict)
 
 
 def _cell(value: object) -> Cell:
@@ -52,12 +85,20 @@ def _cell(value: object) -> Cell:
 
 
 class GovernedQueryService:
-    def __init__(self, settings: Settings, layer: SemanticLayer | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        layer: SemanticLayer | None = None,
+        policy: Policy | None = None,
+    ) -> None:
         self.settings = settings
         self.layer = layer or load_semantic()
+        self.policy = policy or load_policy()
         self.audit = AuditLog(settings.audit_log)
         self._con: duckdb.DuckDBPyConnection | None = None
         self._lock = threading.Lock()
+
+    # --- engine -------------------------------------------------------------------------------
 
     def _connection(self) -> duckdb.DuckDBPyConnection:
         if self._con is None:
@@ -78,79 +119,177 @@ class GovernedQueryService:
                 cursor.close()
         return [[_cell(v) for v in row] for row in rows]
 
-    def ask(
-        self, question: str, principal: Principal | None = None, client: str = "mcp"
-    ) -> AskResult:
-        who = principal or self.settings.principal
-        started = time.perf_counter()
-        query: CompiledQuery | None = None
-        # What we know about the request so far; an error keeps it for the audit event.
-        planned = AskResult(outcome="error")
+    # --- metadata -----------------------------------------------------------------------------
 
-        try:
-            resolved = resolve(question, self.layer)
-            if isinstance(resolved, Unresolved):
-                result = AskResult(
-                    outcome="denied",
-                    reason_code="METRIC_NOT_FOUND",
-                    message=resolved.reason,
-                    candidates=list(resolved.candidates),
+    def describe(self, principal: Principal | None = None) -> list[DefinitionInfo]:
+        """The metrics and datasets this principal's role may query, and how columns return."""
+        who = principal or self.settings.principal
+        role = self.policy.role(who.role)
+        if role is None:
+            return []
+        infos: list[DefinitionInfo] = []
+        for t in self.layer.targets:
+            if t.name not in (role.metrics if isinstance(t, Metric) else role.datasets):
+                continue
+            if isinstance(t, Metric):
+                infos.append(
+                    DefinitionInfo(
+                        name=t.name,
+                        kind="metric",
+                        description=t.description,
+                        dimensions=[d.name for d in t.dimensions],
+                        grains=list(t.time.grains),
+                        synonyms=list(t.synonyms),
+                    )
                 )
             else:
-                # Describe the request and compile it before running, so a failed run is still
-                # audited with the metric and the SQL it tried.
-                planned, query = self._plan(resolved)
-                result = planned.model_copy(update={"rows": self._run(query)})
+                infos.append(self._describe_dataset(t))
+        return infos
+
+    def _describe_dataset(self, d: Dataset) -> DefinitionInfo:
+        columns = {c.name: self.policy.rule(d.source, c.column).mask for c in d.columns}
+        return DefinitionInfo(
+            name=d.name,
+            kind="dataset",
+            description=d.description,
+            columns={k: ("forbidden" if v == "forbid" else v) for k, v in columns.items()},
+            synonyms=list(d.synonyms),
+        )
+
+    # --- data requests ------------------------------------------------------------------------
+
+    def ask(self, question: str, principal: Principal | None = None) -> QueryResult:
+        """Plain-English entry point."""
+        resolved = resolve(question, self.layer)
+        return self._handle(question[:MAX_QUESTION_CHARS], resolved, principal, "ask")
+
+    def query(
+        self,
+        name: str,
+        dimensions: list[str] | None = None,
+        columns: list[str] | None = None,
+        grain: Grain | None = None,
+        year: int | None = None,
+        principal: Principal | None = None,
+    ) -> QueryResult:
+        """Structured entry point: the same governance, without the resolver."""
+        request = Request(name, tuple(dimensions or ()), tuple(columns or ()), grain, year)
+        return self._handle(None, request, principal, "query_metric")
+
+    def _handle(
+        self,
+        question: str | None,
+        resolved: Request | Unresolved,
+        principal: Principal | None,
+        tool: str,
+    ) -> QueryResult:
+        who = principal or self.settings.principal
+        started = time.perf_counter()
+        attempt = _Attempt()
+        try:
+            result = self._execute(resolved, who, attempt)
         except Exception:
-            log.exception("ask failed")
-            result = planned.model_copy(
+            log.exception("%s failed", tool)
+            result = self._describe_attempt(attempt).model_copy(
                 update={
                     "outcome": "error",
                     "reason_code": "INTERNAL_ERROR",
                     "message": "Query failed.",
                 },
             )
+        return self._audited(result, who, tool, question, attempt, started)
 
+    def _execute(
+        self, resolved: Request | Unresolved, who: Principal, attempt: _Attempt
+    ) -> QueryResult:
+        if isinstance(resolved, Unresolved):
+            return QueryResult(
+                outcome="denied",
+                reason_code="METRIC_NOT_FOUND",
+                message=resolved.reason,
+                candidates=list(resolved.candidates),
+            )
+        attempt.request = resolved
+        decision = authorize(resolved, who, self.layer, self.policy)
+        if isinstance(decision, Denial):
+            return self._describe_attempt(attempt).model_copy(
+                update={
+                    "outcome": "denied",
+                    "reason_code": decision.reason_code,
+                    "message": decision.message,
+                },
+            )
+        attempt.plan = decision
+        attempt.query = compile_plan(decision)
+        rows = self._run(attempt.query)
+        return self._describe_attempt(attempt).model_copy(
+            update={"outcome": "allowed", "rows": rows}
+        )
+
+    def _describe_attempt(self, attempt: _Attempt) -> QueryResult:
+        r, plan, query = attempt.request, attempt.plan, attempt.query
+        target = self.layer.get(r.target) if r else None
+        return QueryResult(
+            outcome="error",
+            target=r.target if r else None,
+            kind=target.kind if target else None,
+            dimensions=list(r.dimensions) if r else [],
+            grain=r.grain if r else None,
+            filters={"year": r.year} if r and r.year is not None else {},
+            row_filters=[f"{plan.row_filter.column} = ?"] if plan and plan.row_filter else [],
+            masked_columns=plan.masked if plan else [],
+            sql=query.sql if query else None,
+            columns=list(query.columns) if query else [],
+        )
+
+    def _audited(
+        self,
+        result: QueryResult,
+        who: Principal,
+        tool: str,
+        question: str | None,
+        attempt: _Attempt,
+        started: float,
+    ) -> QueryResult:
+        query = attempt.query
         try:
             event = self.audit.record(
                 {
                     "user_id": who.user_id,
                     "role": who.role,
-                    "client": client,
-                    "question": question[:MAX_QUESTION_CHARS],
-                    "resolved_metric": result.metric,
-                    "dimensions": result.dimensions,
-                    "grain": result.grain,
-                    "filters": result.filters,
+                    "organization": who.organization,
+                    "tool": tool,
+                    "question": question,
+                    "request": _request_dict(attempt.request),
+                    "resolved_target": result.target,
                     "generated_sql": query.sql if query else None,
                     "sql_params": [str(p) for p in query.params] if query else [],
+                    "row_filters_applied": result.row_filters,
+                    "masked_columns": result.masked_columns,
                     "rows_returned": len(result.rows),
                     "duration_ms": round((time.perf_counter() - started) * 1000, 2),
                     "outcome": result.outcome,
                     "reason_code": result.reason_code,
+                    "policy_version": self.policy.fingerprint,
+                    **attempt.extra,
                 }
             )
         except Exception:
             # Fail closed: an answer that cannot be audited is not returned.
             log.exception("audit write failed")
-            return AskResult(
+            return QueryResult(
                 outcome="error", reason_code="AUDIT_UNAVAILABLE", message="Audit log unavailable."
             )
-
         return result.model_copy(update={"audit_event_id": event["event_id"]})
 
-    def _plan(self, request: MetricRequest) -> tuple[AskResult, CompiledQuery]:
-        metric = self.layer.get(request.metric)
-        if metric is None:  # resolver only returns names from the layer; guard anyway
-            raise LookupError(request.metric)
-        query = compile_request(request, metric)
-        planned = AskResult(
-            outcome="allowed",
-            metric=metric.name,
-            dimensions=list(request.dimensions),
-            grain=request.grain,
-            filters={"year": request.year} if request.year is not None else {},
-            sql=query.sql,
-            columns=list(query.columns),
-        )
-        return planned, query
+
+def _request_dict(r: Request | None) -> dict[str, Any] | None:
+    if r is None:
+        return None
+    return {
+        "target": r.target,
+        "dimensions": list(r.dimensions),
+        "columns": list(r.columns),
+        "grain": r.grain,
+        "year": r.year,
+    }

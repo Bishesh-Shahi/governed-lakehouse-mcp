@@ -1,0 +1,48 @@
+# Governance policy. Deny by default: a role sees only what is listed for it, and a source
+# column not classified here can never appear in generated SQL.
+version: 1
+
+# Aggregate cells covering fewer than this many distinct patients are suppressed (CMS-style).
+min_cell_size: 11
+
+# Every source column, its sensitivity class and how it may leave the server.
+#   none          returned as is
+#   initial       first letter only, e.g. "A."
+#   year          year only (HIPAA Safe Harbor keeps years, drops other date parts)
+#   zip3          first three digits, e.g. "021**"
+#   pseudonymize  keyed HMAC token, stable for one key, never the raw value
+#   count_only    may appear only inside COUNT(DISTINCT ...), never in output
+#   forbid        never in SQL output; asking for it is denied with COLUMN_FORBIDDEN
+columns:
+  patients:
+    id: { class: identifier, mask: pseudonymize }
+    first: { class: direct_identifier, mask: initial }
+    last: { class: direct_identifier, mask: initial }
+    birthdate: { class: quasi_identifier, mask: year }
+    zip: { class: quasi_identifier, mask: zip3 }
+    gender: { class: attribute, mask: none }
+    organization: { class: attribute, mask: none }
+    city: { class: quasi_identifier, mask: forbid }
+    address: { class: direct_identifier, mask: forbid }
+    ssn: { class: direct_identifier, mask: forbid }
+    state: { class: attribute, mask: none }
+  encounters:
+    start: { class: attribute, mask: none }
+    payer: { class: attribute, mask: none }
+    encounterclass: { class: attribute, mask: none }
+    organization: { class: attribute, mask: none }
+    patient: { class: identifier, mask: count_only }
+
+roles:
+  population_analyst:
+    metrics: [encounter_count]
+    datasets: []
+  care_coordinator:
+    metrics: [encounter_count]
+    datasets: [patient_roster]
+    # Only rows whose `organization` equals the principal's organization.
+    row_filter: { column: organization, principal_attribute: organization }
+  auditor:
+    metrics: []
+    datasets: []
+    audit_log: true

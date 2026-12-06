@@ -1,6 +1,7 @@
-"""Compile a MetricRequest into parameterized DuckDB SQL from its metric definition.
+"""Compile an authorized Plan into parameterized DuckDB SQL.
 
-Every identifier comes from the validated semantic layer; every value is a bound parameter.
+Every identifier comes from the validated semantic layer and policy; every value (year bounds,
+row-filter values) is a bound parameter. The compiler applies the plan; it makes no decisions.
 """
 
 from __future__ import annotations
@@ -8,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from govlake.resolver import MetricRequest
+from govlake.governance import Output, Plan
 from govlake.semantic import Metric
 
 MAX_ROWS = 1000
@@ -25,36 +26,51 @@ def _q(identifier: str) -> str:
     return f'"{identifier}"'
 
 
-def compile_request(request: MetricRequest, metric: Metric) -> CompiledQuery:
-    if request.metric != metric.name:
-        raise ValueError("request does not match metric")
+def _output_expr(output: Output) -> str:
+    if output.mask != "none":
+        raise ValueError(f"no SQL for mask {output.mask!r}")
+    return _q(output.column)
 
+
+def compile_plan(plan: Plan) -> CompiledQuery:
+    target = plan.target
     select: list[str] = []
     columns: list[str] = []
-    if request.grain:
-        select.append(
-            f"CAST(date_trunc('{request.grain}', {_q(metric.time.column)}) AS DATE) "
-            f"AS {_q(request.grain)}"
-        )
-        columns.append(request.grain)
-    for name in request.dimensions:
-        select.append(f"{_q(metric.dimension(name).column)} AS {_q(name)}")
-        columns.append(name)
-    group_by = list(range(1, len(select) + 1))
-
-    m = metric.measure
-    measure_sql = "COUNT(*)" if m.agg == "count" else f"SUM({_q(m.column or '')})"
-    select.append(f"{measure_sql} AS {_q(metric.name)}")
-    columns.append(metric.name)
-
-    # Identifiers are regex-validated semantic-layer names; values go in `params`, never here.
-    sql = f"SELECT {', '.join(select)} FROM {_q(metric.source)}"  # noqa: S608
+    where: list[str] = []
     params: list[object] = []
-    if request.year is not None:
-        sql += f" WHERE {_q(metric.time.column)} >= ? AND {_q(metric.time.column)} < ?"
-        params += [datetime(request.year, 1, 1), datetime(request.year + 1, 1, 1)]
-    if group_by:
-        ordinals = ", ".join(map(str, group_by))
+
+    if isinstance(target, Metric) and plan.grain:
+        select.append(
+            f"CAST(date_trunc('{plan.grain}', {_q(target.time.column)}) AS DATE) "
+            f"AS {_q(plan.grain)}"
+        )
+        columns.append(plan.grain)
+    for output in plan.outputs:
+        select.append(f"{_output_expr(output)} AS {_q(output.name)}")
+        columns.append(output.name)
+    n_keys = len(select)
+
+    if isinstance(target, Metric):
+        m = target.measure
+        measure_sql = "COUNT(*)" if m.agg == "count" else f"SUM({_q(m.column or '')})"
+        select.append(f"{measure_sql} AS {_q(target.name)}")
+        columns.append(target.name)
+        if plan.year is not None:
+            where.append(f"{_q(target.time.column)} >= ? AND {_q(target.time.column)} < ?")
+            params += [datetime(plan.year, 1, 1), datetime(plan.year + 1, 1, 1)]
+
+    if plan.row_filter:
+        where.append(f"{_q(plan.row_filter.column)} = ?")
+        params.append(plan.row_filter.value)
+
+    # Identifiers are regex-validated names from YAML; values go in `params`, never here.
+    sql = f"SELECT {', '.join(select)} FROM {_q(target.source)}"  # noqa: S608
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    if isinstance(target, Metric) and n_keys:
+        ordinals = ", ".join(str(i) for i in range(1, n_keys + 1))
         sql += f" GROUP BY {ordinals} ORDER BY {ordinals}"
+    elif not isinstance(target, Metric):
+        sql += " ORDER BY " + ", ".join(str(i) for i in range(1, len(select) + 1))
     sql += f" LIMIT {MAX_ROWS}"
     return CompiledQuery(sql=sql, params=tuple(params), columns=tuple(columns))
