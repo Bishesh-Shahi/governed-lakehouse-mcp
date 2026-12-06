@@ -19,7 +19,11 @@ MAX_ROWS = 1000
 class CompiledQuery:
     sql: str
     params: tuple[object, ...]
-    columns: tuple[str, ...]
+    columns: tuple[str, ...]  # what the caller sees
+    subjects_column: bool = False  # a trailing hidden COUNT(DISTINCT subject) for suppression
+
+
+SUBJECTS = "__subjects"
 
 
 def _q(identifier: str) -> str:
@@ -27,9 +31,19 @@ def _q(identifier: str) -> str:
 
 
 def _output_expr(output: Output) -> str:
-    if output.mask != "none":
-        raise ValueError(f"no SQL for mask {output.mask!r}")
-    return _q(output.column)
+    """Mask inside SQL wherever possible, so the raw value never leaves DuckDB."""
+    col = _q(output.column)
+    match output.mask:
+        case "none" | "pseudonymize":  # pseudonymize: keyed HMAC applied by the service
+            return col
+        case "initial":
+            return f"left({col}, 1) || '.'"
+        case "year":
+            return f"CAST(year({col}) AS INTEGER)"
+        case "zip3":
+            return f"left({col}, 3) || '**'"
+        case _:
+            raise ValueError(f"mask {output.mask!r} cannot be output")
 
 
 def compile_plan(plan: Plan) -> CompiledQuery:
@@ -55,6 +69,7 @@ def compile_plan(plan: Plan) -> CompiledQuery:
         measure_sql = "COUNT(*)" if m.agg == "count" else f"SUM({_q(m.column or '')})"
         select.append(f"{measure_sql} AS {_q(target.name)}")
         columns.append(target.name)
+        select.append(f"COUNT(DISTINCT {_q(target.subject)}) AS {_q(SUBJECTS)}")
         if plan.year is not None:
             where.append(f"{_q(target.time.column)} >= ? AND {_q(target.time.column)} < ?")
             params += [datetime(plan.year, 1, 1), datetime(plan.year + 1, 1, 1)]
@@ -73,4 +88,9 @@ def compile_plan(plan: Plan) -> CompiledQuery:
     elif not isinstance(target, Metric):
         sql += " ORDER BY " + ", ".join(str(i) for i in range(1, len(select) + 1))
     sql += f" LIMIT {MAX_ROWS}"
-    return CompiledQuery(sql=sql, params=tuple(params), columns=tuple(columns))
+    return CompiledQuery(
+        sql=sql,
+        params=tuple(params),
+        columns=tuple(columns),
+        subjects_column=isinstance(target, Metric),
+    )

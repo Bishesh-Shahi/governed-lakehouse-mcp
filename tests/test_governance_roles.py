@@ -89,7 +89,9 @@ def test_row_filter_value_cannot_inject(service: GovernedQueryService) -> None:
     sneaky = replace(COORDINATOR, organization="x' OR '1'='1")
     out = service.ask("How many encounters?", principal=sneaky)
     assert out.outcome == "allowed"
-    assert out.rows == [[0]]  # treated as a literal organization name that matches nothing
+    # Treated as a literal organization name that matches nothing (0 rows, so suppressed).
+    assert out.rows == [[None]]
+    assert out.suppressed_cells == 1
 
 
 def test_cannot_group_or_filter_by_the_row_filter_column(service: GovernedQueryService) -> None:

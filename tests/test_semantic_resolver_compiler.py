@@ -85,7 +85,8 @@ def test_compiles_grain_dimension_and_year_filter() -> None:
     q = compiled(Request("encounter_count", ("payer",), grain="month", year=2025))
     assert q.sql == (
         'SELECT CAST(date_trunc(\'month\', "start") AS DATE) AS "month", '
-        '"payer" AS "payer", COUNT(*) AS "encounter_count" FROM "encounters" '
+        '"payer" AS "payer", COUNT(*) AS "encounter_count", '
+        'COUNT(DISTINCT "patient") AS "__subjects" FROM "encounters" '
         'WHERE "start" >= ? AND "start" < ? GROUP BY 1, 2 ORDER BY 1, 2 '
         f"LIMIT {MAX_ROWS}"
     )

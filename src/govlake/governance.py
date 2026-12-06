@@ -14,8 +14,8 @@ from govlake.policy import Mask, Policy
 from govlake.resolver import Request
 from govlake.semantic import Dataset, Field_, Grain, Metric, SemanticLayer, Target
 
-# Masks the compiler can currently apply to returned columns. Anything else is denied.
-OUTPUT_MASKS: frozenset[Mask] = frozenset({"none"})
+# Masks that may leave the server in a dataset column. count_only and forbid never may.
+OUTPUT_MASKS: frozenset[Mask] = frozenset({"none", "initial", "year", "zip3", "pseudonymize"})
 
 
 @dataclass(frozen=True)

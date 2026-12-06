@@ -8,6 +8,8 @@ written, no data is returned (fail closed).
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import logging
 import threading
 import time
@@ -47,6 +49,7 @@ class QueryResult(BaseModel):
     filters: dict[str, Any] = {}
     row_filters: list[str] = []
     masked_columns: list[dict[str, str]] = []
+    suppressed_cells: int = 0
     sql: str | None = None
     columns: list[str] = []
     rows: list[list[Cell]] = []
@@ -222,9 +225,42 @@ class GovernedQueryService:
         attempt.plan = decision
         attempt.query = compile_plan(decision)
         rows = self._run(attempt.query)
+        rows = self._pseudonymize(decision, rows)
+        rows, suppressed = self._suppress(attempt.query, rows)
+        attempt.extra["suppressed_cells"] = suppressed
         return self._describe_attempt(attempt).model_copy(
-            update={"outcome": "allowed", "rows": rows}
+            update={"outcome": "allowed", "rows": rows, "suppressed_cells": suppressed}
         )
+
+    def _pseudonymize(self, plan: Plan, rows: list[list[Cell]]) -> list[list[Cell]]:
+        """Replace raw identifiers with keyed tokens before rows leave the service."""
+        idx = [i for i, o in enumerate(plan.outputs) if o.mask == "pseudonymize"]
+        if not idx:
+            return rows
+        key = self.settings.pseudonym_key
+
+        def token(v: Cell) -> Cell:
+            if v is None:
+                return None
+            digest = hmac.new(key, str(v).encode("utf-8"), hashlib.sha256).hexdigest()
+            return "p_" + digest[:16]
+
+        return [[token(v) if i in idx else v for i, v in enumerate(row)] for row in rows]
+
+    def _suppress(
+        self, query: CompiledQuery, rows: list[list[Cell]]
+    ) -> tuple[list[list[Cell]], int]:
+        """Null the measure in any cell covering fewer than min_cell_size subjects."""
+        if not query.subjects_column:
+            return rows, 0
+        out: list[list[Cell]] = []
+        suppressed = 0
+        for *visible, subjects in rows:
+            if not isinstance(subjects, int) or subjects < self.policy.min_cell_size:
+                visible[-1] = None
+                suppressed += 1
+            out.append(visible)
+        return out, suppressed
 
     def _describe_attempt(self, attempt: _Attempt) -> QueryResult:
         r, plan, query = attempt.request, attempt.plan, attempt.query

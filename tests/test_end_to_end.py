@@ -36,9 +36,18 @@ def call_ask(service: GovernedQueryService, question: str) -> dict[str, Any]:
 
 
 def oracle_monthly_counts(settings: Settings, year: int) -> list[list[Any]]:
-    starts = lakehouse.read_table(settings, "encounters").column("start").to_pylist()
-    counts = Counter(s.date().replace(day=1).isoformat() for s in starts if s.year == year)
-    return [[month, n] for month, n in sorted(counts.items())]
+    """Monthly encounter counts, with cells under 11 distinct patients suppressed to None."""
+    rows = lakehouse.read_table(settings, "encounters").to_pylist()
+    counts: Counter[str] = Counter()
+    patients: dict[str, set[str]] = {}
+    for r in rows:
+        if r["start"].year == year:
+            month = r["start"].date().replace(day=1).isoformat()
+            counts[month] += 1
+            patients.setdefault(month, set()).add(r["patient"])
+    return [
+        [month, n if len(patients[month]) >= 11 else None] for month, n in sorted(counts.items())
+    ]
 
 
 def test_tools_are_listed(service: GovernedQueryService) -> None:
