@@ -1,5 +1,18 @@
 # governed-lakehouse-mcp
 
+<p align="center">
+  <img src="docs/assets/banner.svg" alt="Animated diagram: an AI agent sends requests through the governed layer. A prompt injection is refused at resolve, a role-escalation attempt at authorize, and an allowed query returns masked rows. Every request is audited." width="100%">
+</p>
+
+<p align="center">
+  <a href="https://github.com/Bishesh-Shahi/governed-lakehouse-mcp/actions/workflows/ci.yml"><img src="https://github.com/Bishesh-Shahi/governed-lakehouse-mcp/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/python-3.13-3776ab?logo=python&logoColor=white" alt="Python 3.13">
+  <img src="https://img.shields.io/badge/MCP-server-8957e5" alt="MCP server">
+  <a href="docs/redteam-report.md"><img src="https://img.shields.io/badge/red--team-38%2F38%20blocked-3fb950" alt="Red team: 38 of 38 attacks blocked"></a>
+  <img src="https://img.shields.io/badge/data-synthetic%20only-58a6ff" alt="Synthetic data only">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey" alt="MIT license"></a>
+</p>
+
 **AI agents are being pointed at clinical and claims data. The easy way to do it is a database
 connection and a model that writes SQL, and that gives the agent everything the connection can read.** One
 prompt-injected document or one confidently wrong query can pull names, birth dates and SSNs into a chat
