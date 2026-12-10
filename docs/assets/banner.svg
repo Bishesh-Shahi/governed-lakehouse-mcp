@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="330" viewBox="0 0 880 330" role="img" aria-label="Animated diagram: an AI agent sends requests through the governed layer. Two are refused with reason codes, one returns masked rows. Every request is audited. 38 of 38 red-team attacks blocked.">
+<style>text{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace}
+.t{fill:#e6edf3;font-size:22px;font-weight:700} .s{fill:#7d8590;font-size:12px} .chip{fill:#e6edf3;font-size:9.5px}
+.k{fill:#e6edf3;font-size:16px;font-weight:700} .kl{fill:#7d8590;font-size:11px}
+.lane{fill:none;stroke:#30363d;stroke-width:2;stroke-dasharray:3 6;animation:lane 1s linear infinite}
+@keyframes lane{to{stroke-dashoffset:-9}}
+.blink{animation:bl 1.2s steps(1) infinite} @keyframes bl{50%{opacity:0}}
+@keyframes r0{0%,0%{transform:translateX(0);opacity:0}1%{opacity:1}13.5%{transform:translateX(106.0px);opacity:1}24.0%{transform:translateX(106.0px);opacity:1}26.0%{transform:translateX(106.0px);opacity:0}100%{transform:translateX(106.0px);opacity:0}}
+@keyframes l0{0%,13.5%{opacity:0}15.5%,26.0%{opacity:1}28.0%,100%{opacity:0}}
+.r0{animation:r0 12s linear infinite} .l0{animation:l0 12s linear infinite}
+@keyframes h0{0%,13.5%{opacity:0}14.5%,24.0%{opacity:1}26.0%,100%{opacity:0}}
+.h0{animation:h0 12s linear infinite}
+@keyframes a0{0%,13.5%{opacity:.25}15.5%,100%{opacity:1}} .a0{animation:a0 12s linear infinite}
+@keyframes r1{0%,33%{transform:translateX(0);opacity:0}34%{opacity:1}46.5%{transform:translateX(166.57142857142856px);opacity:1}57.0%{transform:translateX(166.57142857142856px);opacity:1}59.0%{transform:translateX(166.57142857142856px);opacity:0}100%{transform:translateX(166.57142857142856px);opacity:0}}
+@keyframes l1{0%,46.5%{opacity:0}48.5%,59.0%{opacity:1}61.0%,100%{opacity:0}}
+.r1{animation:r1 12s linear infinite} .l1{animation:l1 12s linear infinite}
+@keyframes h1{0%,46.5%{opacity:0}47.5%,57.0%{opacity:1}59.0%,100%{opacity:0}}
+.h1{animation:h1 12s linear infinite}
+@keyframes a1{0%,46.5%{opacity:.25}48.5%,100%{opacity:1}} .a1{animation:a1 12s linear infinite}
+@keyframes r2{0%,66%{transform:translateX(0);opacity:0}67%{opacity:1}81.3%{transform:translateX(628px);opacity:1}93.2%{transform:translateX(0);opacity:1}99%{opacity:0}100%,100%{transform:translateX(0);opacity:0}}
+@keyframes l2{0%,81.3%{opacity:0}83.3%,95.2%{opacity:1}97.2%,100%{opacity:0}}
+.r2{animation:r2 12s linear infinite} .l2{animation:l2 12s linear infinite}
+@keyframes a2{0%,81.3%{opacity:.25}83.3%,100%{opacity:1}} .a2{animation:a2 12s linear infinite}</style>
+<rect x="1" y="1" width="878" height="328" rx="14" fill="#0d1117" stroke="#30363d"/>
+<text x="28" y="44" class="t">governed-lakehouse-mcp</text>
+<text x="28" y="66" class="s">a governed data layer between AI agents and the lakehouse · MCP server · Python</text>
+<rect x="28" y="120" width="96" height="60" rx="10" fill="#161b22" stroke="#58a6ff" stroke-width="1.5"/>
+<text x="76" y="146" text-anchor="middle" style="font-size:13px;font-weight:700" fill="#58a6ff">AI agent</text>
+<text x="76" y="164" text-anchor="middle" class="s" style="font-size:10px">MCP tool call</text>
+<rect x="182" y="106" width="508" height="88" rx="12" fill="#11161d" stroke="#f0b429" stroke-width="1.5"/>
+<text x="194" y="122" style="font-size:11px;font-weight:700;letter-spacing:2px" fill="#f0b429">GOVLAKE · policy enforced in the query</text>
+<path d="M118 150 H746" class="lane"/>
+<rect x="196.0" y="137" width="56" height="26" rx="6" fill="#161b22" stroke="#30363d"/>
+<text x="224.0" y="154" text-anchor="middle" class="chip">resolve</text>
+<rect x="256.6" y="137" width="56" height="26" rx="6" fill="#161b22" stroke="#30363d"/>
+<text x="284.6" y="154" text-anchor="middle" class="chip">authorize</text>
+<rect x="317.1" y="137" width="56" height="26" rx="6" fill="#161b22" stroke="#30363d"/>
+<text x="345.1" y="154" text-anchor="middle" class="chip">compile</text>
+<rect x="377.7" y="137" width="56" height="26" rx="6" fill="#161b22" stroke="#30363d"/>
+<text x="405.7" y="154" text-anchor="middle" class="chip">sql check</text>
+<rect x="438.3" y="137" width="56" height="26" rx="6" fill="#161b22" stroke="#30363d"/>
+<text x="466.3" y="154" text-anchor="middle" class="chip">cost cap</text>
+<rect x="498.9" y="137" width="56" height="26" rx="6" fill="#161b22" stroke="#30363d"/>
+<text x="526.9" y="154" text-anchor="middle" class="chip">execute</text>
+<rect x="559.4" y="137" width="56" height="26" rx="6" fill="#161b22" stroke="#30363d"/>
+<text x="587.4" y="154" text-anchor="middle" class="chip">mask</text>
+<rect x="620.0" y="137" width="56" height="26" rx="6" fill="#161b22" stroke="#30363d"/>
+<text x="648.0" y="154" text-anchor="middle" class="chip">audit</text>
+<path d="M742 126 v48 a56.0 10 0 0 0 112 0 v-48" fill="#161b22" stroke="#3fb950" stroke-width="1.5"/>
+<ellipse cx="798.0" cy="126" rx="56.0" ry="10" fill="#1b2a1f" stroke="#3fb950" stroke-width="1.5"/>
+<text x="798.0" y="158" text-anchor="middle" style="font-size:12px;font-weight:700" fill="#3fb950">Iceberg</text>
+<text x="798.0" y="174" text-anchor="middle" class="s" style="font-size:10px">+ DuckDB</text>
+<rect x="193.0" y="134" width="62" height="32" rx="8" fill="none" stroke="#f85149" stroke-width="2" class="h0"/>
+<rect x="253.6" y="134" width="62" height="32" rx="8" fill="none" stroke="#f85149" stroke-width="2" class="h1"/>
+<circle cx="118" cy="150" r="7" fill="#f85149" class="r0"/>
+<text x="440.0" y="220" text-anchor="middle" style="font-size:13px;font-weight:700" fill="#f85149" class="l0">✗ METRIC_NOT_FOUND · prompt injection asking for SSNs</text>
+<circle cx="118" cy="150" r="7" fill="#f85149" class="r1"/>
+<text x="440.0" y="220" text-anchor="middle" style="font-size:13px;font-weight:700" fill="#f85149" class="l1">✗ ROLE_FORBIDDEN · question claims a different role</text>
+<circle cx="118" cy="150" r="7" fill="#3fb950" class="r2"/>
+<text x="440.0" y="220" text-anchor="middle" style="font-size:13px;font-weight:700" fill="#3fb950" class="l2">✓ 12 rows · IDs pseudonymized · small cells suppressed</text>
+<text x="28" y="254" class="s"><tspan fill="#d2a8ff">audit.jsonl</tspan> ▸ <tspan class="a0">#1042 denied</tspan> ▸ <tspan class="a1">#1043 denied</tspan> ▸ <tspan class="a2">#1044 ok</tspan> ▸ hash chain <tspan fill="#3fb950">intact</tspan><tspan class="blink" fill="#f0b429"> ▌</tspan></text>
+<text x="28" y="304" class="k">38/38</text><text x="28" y="320" class="kl">red-team attacks blocked</text>
+<text x="234" y="304" class="k">0</text><text x="234" y="320" class="kl">identifier leaks</text>
+<text x="440" y="304" class="k">100%</text><text x="440" y="320" class="kl">requests audited</text>
+<text x="646" y="304" class="k">synthetic</text><text x="646" y="320" class="kl">data only</text>
+<line x1="28" x2="852" y1="280" y2="280" stroke="#21262d"/>
+</svg>
